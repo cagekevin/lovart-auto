@@ -1653,7 +1653,21 @@ pub fn run() {
     let lock = match FileLock::acquire(&lock_path) {
         Ok(lock) => lock,
         Err(message) => {
-            // GUI 没有可见终端（`windows_subsystem = "windows"`），必须弹出来。
+            // ── 已经开着了：把那个窗口叫到前面，自己安静退出（plan 34）──────────
+            //
+            // ⚠️ **这不是错误**，是用户真正想要的那件事已经完成了。
+            //    弹「启动失败」等于告诉用户"你操作错了"，正经软件都不这么干。
+            //
+            // 只有**激活失败**时才降级成提示框 —— 那种情况用户会以为双击没反应，
+            // 比弹框更糟（ADR-0010：失败必须看得见）。
+            if let Some(info) = crate::instance::recall(&core.instance_file()) {
+                if crate::instance::activate(info.handle) {
+                    // 窗口已跳到前面，第二个进程的使命结束。**退出码 0**：
+                    // 用户要的事成了，这不是失败。
+                    std::process::exit(0);
+                }
+            }
+            // 降级：读不到句柄 / 句柄已失效 / 激活被系统拒绝。
             report_startup_failure(&run_log, &message);
             std::process::exit(1);
         }
@@ -1682,6 +1696,19 @@ pub fn run() {
             // 这里只把它交给 `Workbench` 持有，**不再抢一次**
             // （Windows 的 `share_mode(0)` 对同进程第二个句柄同样拒绝，会把自己锁在外面）。
             app.state::<Arc<Workbench>>().hold_lock(lock);
+            // ── 记下自己的窗口句柄，供下次双击时把自己叫到前面（plan 34）────
+            //
+            // 写在这儿的理由：窗口此时已由 Tauri 建好（`windows` 配置里的那个）。
+            // 失败不阻断启动 —— 写不进去只会让下次双击降级成提示框。
+            #[cfg(windows)]
+            if let Some(window) = app.get_webview_window("main") {
+                if let Ok(handle) = window.hwnd() {
+                    crate::instance::remember(
+                        &app.state::<Arc<Workbench>>().instance_file(),
+                        handle.0 as u64,
+                    );
+                }
+            }
             // 本机 HTTP：只服务同一台机器上的另一个前端（token 在 `var/http-token`）。
             // 失败只告警，不阻断 GUI（端口占用 / token 读失败）。
             crate::http::spawn(app.state::<Arc<Workbench>>().inner().clone());

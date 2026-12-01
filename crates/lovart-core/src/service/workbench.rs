@@ -469,6 +469,14 @@ impl Workbench {
         self.var_dir().join(".lock")
     }
 
+    /// `data/var/instance.json`（持锁进程的窗口句柄）。
+    ///
+    /// 用途只有一个：第二个实例抢锁失败时，靠它把**已经开着的那个窗口**叫到前面
+    /// （plan 34）。它不是真相 —— 真相是锁文件（谁持有写权）；这里只是"窗口在哪"。
+    pub fn instance_file(&self) -> PathBuf {
+        self.var_dir().join("instance.json")
+    }
+
     /// `data/var/run.log`（运行日志；GUI 与 CLI 都只走这里）。
     pub fn run_log_file(&self) -> PathBuf {
         self.var_dir().join("run.log")

@@ -29,6 +29,7 @@
 
 pub mod gui;
 pub mod http;
+pub mod instance;
 
 // 协议层与调度层已移入 `crates/lovart-core`（该 crate 的 Cargo.toml 没有 tauri，
 // 在那边写 `use tauri::…` 是 E0432 —— 结构护栏，不是扫描闸）。
