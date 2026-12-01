@@ -767,6 +767,9 @@ function renderBoard(data) {
   scheduleClipMeasure($('boardBody'));
 }
 
+/** 这条能不能做某动作 —— **判据来自 Rust 下发的 `actions`**（状态表那一列），前端不判。 */
+const canDo = (task, name) => (task.actions || []).includes(name);
+
 /**
  * 按 id **复用**已有卡片，只重建真正变了的那几张（plan 35）。
  *
@@ -793,7 +796,10 @@ function reconcileCards(list, tasks, cache) {
   for (const task of tasks) {
     const sig = cardSignature(task);
     const hit = cache.get(task.id);
-    if (hit && hit.sig === sig && hit.node.isConnected) {
+    // ⚠️ **不能用 `node.isConnected` 判断可复用**：节点被 appendChild 到 Fragment
+    //    之后就不在文档里了，`isConnected` 是 false —— 拿它当条件等于永远不复用
+    //    （实测：每轮仍然全量重建，这个优化白做）。判据只看内容指纹。
+    if (hit && hit.sig === sig) {
       // 内容没变：把**已有的 DOM 节点**挪过来，不重建。
       next.set(task.id, hit);
       frag.appendChild(hit.node);
@@ -803,7 +809,8 @@ function reconcileCards(list, tasks, cache) {
       frag.appendChild(node);
     }
   }
-  // 一次 append 换掉整块（Fragment 已经把节点搬走了，这里只是落位）。
+  // 先清空再落位：此时旧节点都已被搬进 frag（或已被丢弃），list 里剩下的
+  // 只有「这一轮不再出现的任务」的卡片。
   clear(list);
   list.appendChild(frag);
   cache.clear();
