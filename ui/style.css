@@ -1108,6 +1108,16 @@ button { cursor: pointer; color: inherit; }
    没有这段 padding，打满的行会**贴住** `.composer-bar` 的 `border-top`。 */
 .composer-top { padding: var(--sp-3) var(--sp-4) var(--sp-3); }
 
+/* 编辑区右上角的竖三点：绝对定位，不占正文流，也不挤占垫图条。
+ * ⚠️ `.composer-top` 因此必须是定位上下文。 */
+.composer-top { position: relative; }
+
+.composer-more {
+  position: absolute;
+  top: var(--sp-2);
+  right: var(--sp-3);
+}
+
 /* 「从看板卡片把图拖进来」的落点高亮（`app.js` 的 `startRefPull`）。
  * ⚠️ 用 `outline` 不用 `border`：border 会改盒模型，高亮一起来整块输入区就往下跳一行。
  * ⚠️ 判据是**整块 `.composer-top`**：垫图条为空时高度为 0，只高亮 `#refs` 等于没反馈。 */
@@ -1330,6 +1340,9 @@ button.task-thumb { cursor: grab; }
   flex-wrap: wrap;
   gap: var(--sp-2);
   margin-bottom: var(--sp-3);
+  /* 右上角那个 ⋯ 是绝对定位、浮在上面 —— 垫图铺满一行时会被它压住。
+   * 给这一列右边留出按钮的宽度，图最多铺到按钮左边为止。 */
+  padding-right: calc(var(--h-btn-sm) + var(--sp-2));
 }
 
 /* 顺序 = 提交顺序（见 `refStrip.js` 的排序回调）⇒ 抓手光标 + 关掉触摸滚动/文字选择。

@@ -2118,6 +2118,44 @@ async function renderPresetList() {
   box.appendChild(grid);
 }
 
+/**
+ * 把**当前编辑区**的文字和垫图存成一份新预设（编辑区 ⋯ →「存为预设」）。
+ *
+ * ── 方向 ──────────────────────────────────────────────────────────────
+ * 编辑区 → 预设。与 [`applyPreset`]（预设 → 编辑区）正好相反，别搞混。
+ *
+ * ── 为什么不新写命令 ──────────────────────────────────────────────────
+ * 三步都是现成的：
+ *   ① `draftToTask()` 拿编辑区文字 + 垫图（富文本已序列化成纯文本）；
+ *   ② `Presets.importImages` 把图复制进预设目录（本机路径与 `data:` 两种都认）；
+ *   ③ `Presets.create` 落盘。
+ * 与弹窗里「新建」走**同一条路**（ADR-0005：一个能力一个入口）。
+ */
+async function saveComposerAsPreset() {
+  const input = draftToTask();
+  if (!input.prompt.trim()) {
+    // 后端也会拒 `Empty`，但前端先说更直接（省一次往返，用户也不用猜）。
+    notice('编辑区是空的，没有可存的预设');
+    return;
+  }
+
+  // 垫图：没有就不调 `importImages`（空数组进后端也是空转）。
+  let images = [];
+  if (input.refs.length) {
+    const imported = await window.Presets.importImages(input.refs);
+    if (!imported.ok) { notice(presetMessage(imported)); return; }
+    images = imported.images;
+  }
+
+  // 名字取文字首行前 16 字（`displayName` 同一套规则）；首行为空时兜「未命名」，
+  // 不许把空串交给后端 —— 那会存成一条没有名字的预设。
+  const name = window.Presets.displayName({ text: input.prompt }) || '未命名';
+
+  const created = await window.Presets.create(name, input.prompt, images);
+  if (!created.ok) { notice(presetMessage(created)); return; }
+  notice(`已存为预设「${name}」`);
+}
+
 /** 取用：重读 → 解析图 → 复用 applyDraft（有图才传 refs）。 */
 async function applyPreset(preset) {
   const fresh = await window.Presets.list();
@@ -4215,6 +4253,21 @@ window.addEventListener('DOMContentLoaded', async () => {
 
   // 提示词预设：一个按钮开面板（列表态 = 挑一条用；编辑器态 = 新建 / 修改）
   $('btnPresets').addEventListener('click', openPresets);
+
+  // 编辑区右上角 ⋯ —— 把**当前编辑区**的文字和垫图存成一份预设。
+  //
+  // ⚠️ 方向是「编辑区 → 预设」，不是从预设取内容填进编辑区。
+  //    与参数行那个「预设」按钮不是一件事：那个打开的是**管理弹窗**。
+  $('btnComposerMore').addEventListener('click', (event) => {
+    event.stopPropagation();
+    if (openMenu) { closeMenu(); return; }
+    const menu = el('div', 'menu');
+    menu.appendChild(menuItem('存为预设', () => {
+      closeMenu();
+      void saveComposerAsPreset();
+    }));
+    showMenu(menu, $('btnComposerMore'));
+  });
   $('btnPresetNew').addEventListener('click', () => openPresetEditor(null));
   $('btnPresetClose').addEventListener('click', () => closeMask('maskPresets'));
   $('btnPresetCancel').addEventListener('click', closePresetEditor);
