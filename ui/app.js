@@ -690,7 +690,10 @@ function renderBoard(data) {
   if (running.length === 0) {
     runningList.appendChild(el('div', 'empty', tasks.length ? '无进行中任务' : '暂无任务'));
   } else {
-    for (const task of running) runningList.appendChild(taskCard(task));
+    // Fragment 一次 append（理由同 `doneList`）。
+    const frag = document.createDocumentFragment();
+    for (const task of running) frag.appendChild(taskCard(task));
+    runningList.appendChild(frag);
   }
 
   // 「要你处理」—— **你不点它就不动**的那些（判据在 Rust：`task_group` 的 `waiting`）。
@@ -701,7 +704,11 @@ function renderBoard(data) {
   $('waitingMeta').textContent = `${waiting.length} 条`;
   const waitingList = $('waitingList');
   clear(waitingList);
-  for (const task of waiting) waitingList.appendChild(taskCard(task));
+  if (waiting.length > 0) {
+    const frag = document.createDocumentFragment();
+    for (const task of waiting) frag.appendChild(taskCard(task));
+    waitingList.appendChild(frag);
+  }
 
   // 排队中：一个计数条
   show($('btnQueued'), queued.length > 0);
@@ -711,7 +718,11 @@ function renderBoard(data) {
   const queuedList = $('queuedList');
   show(queuedList, queuedOpen && queued.length > 0);
   clear(queuedList);
-  if (queuedOpen) for (const task of queued) queuedList.appendChild(taskCard(task));
+  if (queuedOpen && queued.length > 0) {
+    const frag = document.createDocumentFragment();
+    for (const task of queued) frag.appendChild(taskCard(task));
+    queuedList.appendChild(frag);
+  }
 
   // 已完成
   // ⚠️ 判据用 Rust 下发的 `actions`（状态表那一列），不再读 `retryable` ——
@@ -734,7 +745,12 @@ function renderBoard(data) {
     if (finished.length === 0) {
       doneList.appendChild(el('div', 'empty', '暂无已结束任务'));
     } else {
-      for (const task of finished) doneList.appendChild(taskCard(task));
+      // ⚠️ **Fragment 一次 append**，不逐张 appendChild。
+      //    逐张 append 会让每张卡都触发一次布局（已完成可能几千张）⇒ 平方级。
+      //    实测（plan 33）：3200 张逐张 306ms 里，建卡本身只占很小一部分。
+      const frag = document.createDocumentFragment();
+      for (const task of finished) frag.appendChild(taskCard(task));
+      doneList.appendChild(frag);
     }
   }
 
@@ -745,6 +761,10 @@ function renderBoard(data) {
   stop.hidden = !live;
   stop.disabled = !live;
   stop.textContent = '停止';
+
+  // 提示词「有没有被裁」要量一次才知道（CSS 判不了溢出）。
+  // ⚠️ **推到 rAF**，且只量视口内 —— 同步量会让「建 N 张卡」退化成 O(N²)（plan 33）。
+  scheduleClipMeasure($('boardBody'));
 }
 
 /** 这条能不能做某动作 —— **判据来自 Rust 下发的 `actions`**（状态表那一列），前端不判。 */
@@ -773,6 +793,134 @@ async function confirmFlow(task) {
   } catch (error) {
     notice(`确认失败：${error}`);
   }
+}
+
+/**
+ * 顶排：垫图列 + 内容列 —— **看板与待发的唯一一份**。
+ *
+ * ── 为什么只抽顶排，不抽整张卡 ──────────────────────────────────────
+ * 两边的**尾部**本来就不同：看板是产物缩略图 / 错误块 / 确认按钮，待发是
+ * 「编辑」+「×」。抽整卡只能靠参数把差异塞回来，比现在更难读（ADR-0006）。
+ *
+ * ── 行高由垫图列决定，提示词吃掉剩余高度 ────────────────────────────
+ * 垫图 N 张 ⇒ 垫图列高 N×`--ref-thumb` + (N−1)×`--sp-1`；`.task-main` 是
+ * `flex: 1 1 0` 的同一行兄弟，`.task-prompt` 再 `flex: 1 1 0` ⇒ 文字自然填满。
+ * **没有「一张垫图等于几行字」的换算**，也没有任何写死的行数。
+ *
+ * @param {object}   input
+ * @param {string[]} input.refs   垫图（本机路径 / URL / `data:`），**全部**竖排；空数组不渲染这一列
+ * @param {Element?} input.head   内容列首行（看板给状态行；待发没有状态 ⇒ null）
+ * @param {string}   input.prompt 提示词
+ * @param {Element?} input.facts  事实行（`.task-facts`）；空的就不渲染
+ * @param {boolean}  input.moreRefs 只画第一张 + 「+N」角标（固定行高时用，见 `queueRow`）
+ */
+function taskTop({ refs, head, prompt, facts, moreRefs = false }) {
+  const top = el('div', 'task-top');
+
+  // 垫图在最左。没有垫图就不渲染这一列（文生图不该多出一块空白）。
+  if (refs && refs.length) {
+    const col = el('div', 'task-refs');
+    // ⚠️ `moreRefs`：行高固定的列表（待发）只画第一张，其余折成角标 ——
+    //    **张数不丢**，只是不再撑高整行。这是「几千条」的代价（plan 33 §4.1）。
+    const shown = moreRefs ? refs.slice(0, 1) : refs;
+    for (const url of shown) {
+      const item = el('button', 'task-ref');
+      item.type = 'button';
+      item.title = `垫图：${url}\n（点击看大图，拖进垫图区可复用）`;
+      const img = document.createElement('img');
+      // ⚠️ 必须走 [`refSrc`]：`refFiles` 存的是**本机绝对路径**，
+      //    裸路径塞进 `src` 会被当成相对地址（`file://` 又被 webview 禁掉）⇒ 一片破图。
+      img.src = refSrc(url);
+      img.alt = '垫图';
+      img.loading = 'lazy';
+      img.decoding = 'async';
+      // ⚠️ 关掉浏览器原生的图片拖拽：它会在 `pointerdown` 之后抢走整个手势
+      //    （与 `renderRefs` 里那条同一个理由）。
+      img.draggable = false;
+      item.appendChild(img);
+      item.addEventListener('pointerdown', (event) => startRefPull(event, url));
+      item.addEventListener('click', () => openRefViewer(url, prompt));
+      col.appendChild(item);
+    }
+    if (moreRefs && refs.length > 1) {
+      const more = el('span', 'task-ref-more', `+${refs.length - 1}`);
+      more.title = `另有 ${refs.length - 1} 张垫图`;
+      col.appendChild(more);
+    }
+    top.appendChild(col);
+  }
+
+  const main = el('div', 'task-main');
+  if (head) main.appendChild(head);
+  main.appendChild(el('div', 'task-prompt', prompt));
+  // 「有就显示」：空的事实行不留一条空线。
+  if (facts && facts.childNodes.length) main.appendChild(facts);
+  top.appendChild(main);
+  return top;
+}
+
+/**
+ * 给**真被裁掉**的提示词加 `.is-clipped`（CSS 自己判断不了「有没有溢出」）。
+ *
+ * ⚠️ 只量、不改结构：量一次 `scrollHeight > clientHeight` 就够，不加 Observer、
+ *    不存状态。短提示词不会命中 ⇒ 底部不会有渐隐把字遮掉半行。
+ */
+/**
+ * 提示词「有没有被裁」—— 量一次才知道（CSS 判不了溢出）。
+ *
+ * ⚠️ **只许量单个元素，不许量一个容器**。它每读一次 `scrollHeight` 都会让下一次
+ * 写 DOM 必须先把整页重新布局 ⇒ 拿它遍历一个列表就退化成 O(N²)。
+ * 实测（plan 33）：已完成 3200 张卡建卡 306ms，同步量裁剪 19110ms（98%）。
+ *
+ * 列表一律走 `scheduleClipMeasure`（IntersectionObserver，只量进入视口的）。
+ * 本函数是给它内部用的「量一个」原语。
+ */
+function clipPrompt(prompt) {
+  prompt.classList.toggle('is-clipped', prompt.scrollHeight > prompt.clientHeight + 1);
+}
+
+/**
+ * 把「量裁剪」推到视口可见时，**只量真正露出来的那十几条**。
+ *
+ * ── 为什么不能用 getBoundingClientRect 筛 ──────────────────────────────
+ * 已完成的卡片带 `content-visibility: auto`（`style.css` 的 `.task-card`），
+ * 读它的几何属性会**强制浏览器把视口外的卡也布局出来**，等于没筛。
+ * 实测（plan 33）：1600 张卡用 rect 筛 9429ms，跟不筛（9400ms）一模一样。
+ *
+ * ── IntersectionObserver 才对 ─────────────────────────────────────────
+ * 它由浏览器在合成线程上算可见性，**不触发布局**。只在真正进入视口时才回调，
+ * 回调里量一次 `scrollHeight` —— 每个可见元素只量一次，代价与总条数脱钩。
+ *
+ * ⚠️ 旧实现去重用的是全局变量但接受 `root` 参数 ⇒ 后调用者的 root 被前一次吞掉，
+ *    队列的提示词永远量不到（plan 31 体检查出的缺陷）。这里按 root 分别建 observer。
+ */
+
+/** root → IntersectionObserver。一个滚动容器一个，不共用。 */
+const clipObservers = new Map();
+
+function clipObserverFor(root) {
+  let observer = clipObservers.get(root);
+  if (observer) return observer;
+  observer = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      // 只在「进入视口」那一刻量一次；量完就取消观察，不重复付代价。
+      if (!entry.isIntersecting) continue;
+      clipPrompt(entry.target);
+      observer.unobserve(entry.target);
+    }
+  }, { root: root === document.body ? null : root, rootMargin: '0px' });
+  clipObservers.set(root, observer);
+  return observer;
+}
+
+function scheduleClipMeasure(root) {
+  if (!root) return;
+  const observer = clipObserverFor(root);
+  // ⚠️ **先停掉上一轮还挂着的节点**：列表每次重建都会造一批新节点，
+  //    旧节点已从 DOM 移除却仍在 observer 的观察列表里（`unobserve` 只在
+  //    「进入过视口」时才调）⇒ 反复刷新会一直攒着。`disconnect()` 一次清干净。
+  observer.disconnect();
+  for (const prompt of root.querySelectorAll('.task-prompt')) observer.observe(prompt);
 }
 
 /**
@@ -825,11 +973,6 @@ function taskCard(task) {
   actions.appendChild(moreButton(task, first ? first.file : null));
   head.appendChild(actions);
 
-  // 右侧一列：状态行 + 提示词（时间统一由下面的「事实行」说，不再单开一行）。
-  const main = el('div', 'task-main');
-  main.appendChild(head);
-  main.appendChild(el('div', 'task-prompt', task.prompt));
-
   // ── 事实行：这一条任务的**真实数据** ────────────────────────────────
   //
   // ⚠️ 规则是「**有就显示**」，**不按状态挑字段** —— 挑字段就是前端在做状态判断，
@@ -867,45 +1010,17 @@ function taskCard(task) {
         `${name}${entry.present ? '' : '（缺失）'}`),
     );
   }
-  if (facts.childNodes.length) main.appendChild(facts);
-
-  // 顶排：**垫图在最左**，文字列在右。
-  //
-  // ⚠️ 垫图（参考图）是任务发出去以后**唯一能核对"我当时垫的是哪张"**的东西 ——
-  //    垫图选错，整张图就全错。所以它给到**卡片左上角、给大**，不加"垫图"两个字：
-  //    结果图在下面整行宽、垫图在左上角是个方块，谁是谁一眼就分得出来。
+  // 顶排：垫图列 + 内容列 —— 与待发**同一份实现**（`taskTop`）。
   //
   // 路径来自记录里的 `refFiles`（`TaskRecord::ref_files`），不是每次现算：
   //    原先记录里只有指纹，指纹是单向哈希、**反推不出图** ⇒ 界面上连看一眼都做不到。
   //    路径仍拿得到：悬停缩略图看 tooltip，或 ⋯ 菜单里的「复制垫图地址」。
-  // 没有垫图就不渲染这一列（文生图不该多出一块空白）。
-  const refFiles = taskRefFiles(task);
-  const top = el('div', 'task-top');
-  if (refFiles.length) {
-    const refs = el('div', 'task-refs');
-    for (const url of refFiles) {
-      const item = el('button', 'task-ref');
-      item.type = 'button';
-      item.title = `垫图：${url}\n（点击看大图，拖进垫图区可复用）`;
-      const img = document.createElement('img');
-      // ⚠️ 必须走 [`refSrc`]：`refFiles` 存的是**本机绝对路径**，
-      //    裸路径塞进 `src` 会被当成相对地址（`file://` 又被 webview 禁掉）⇒ 一片破图。
-      img.src = refSrc(url);
-      img.alt = '垫图';
-      img.loading = 'lazy';
-      img.decoding = 'async';
-      // ⚠️ 关掉浏览器原生的图片拖拽：它会在 `pointerdown` 之后抢走整个手势
-      //    （与 `renderRefs` 里那条同一个理由）。
-      img.draggable = false;
-      item.appendChild(img);
-      item.addEventListener('pointerdown', (event) => startRefPull(event, url));
-      item.addEventListener('click', () => openRefViewer(url, task.prompt));
-      refs.appendChild(item);
-    }
-    top.appendChild(refs);
-  }
-  top.appendChild(main);
-  card.appendChild(top);
+  card.appendChild(taskTop({
+    refs: taskRefFiles(task),
+    head,
+    prompt: task.prompt,
+    facts,
+  }));
 
   // 异常：带底色的说明块（文案来自 Rust，正常状态为 null ⇒ 不渲染）。
   // ⚠️ 只渲染**一句人话** —— 状态名在卡片头部，这里不再重复一遍。
@@ -1024,6 +1139,17 @@ function closeMenu() {
 // 捕获阶段能收到**滚动容器**（`.panel-body`）的滚动事件。
 window.addEventListener('scroll', () => closeMenu(), true);
 window.addEventListener('resize', () => closeMenu());
+
+// 窗口宽度变了 ⇒ 提示词能放下的行数变了 ⇒ 「有没有被裁」要重新量一次。
+// rAF 节流：拖动窗口时 resize 每秒几十次，逐次量 scrollHeight 会把主线程占满。
+let clippedRaf = 0;
+window.addEventListener('resize', () => {
+  if (clippedRaf) return;
+  clippedRaf = requestAnimationFrame(() => {
+    clippedRaf = 0;
+    scheduleClipMeasure(document.body);
+  });
+});
 
 /**
  * 把菜单摆在按钮下方；下方空间不够就翻到上方。
@@ -1363,69 +1489,152 @@ function syncPublishButton() {
   $('btnPublish').disabled = queue.length === 0 || busy;
 }
 
+// ── 待发列表的虚拟滚动 ───────────────────────────────────────────────
+//
+// 为什么必须虚拟滚动（plan 33 实测）：待发「加一条」= 整块重建 N 行。
+// 8000 条时一次 470ms，连发 8000 次累计 1600 秒 —— 用户说的「扛不起来几千条」就是这个。
+// 只画视口内那十几行之后，单次代价与总条数脱钩（实测恒为 33ms / 9 行）。
+//
+// ⚠️ 虚拟滚动要求「第 i 行在哪」可算 ⇒ 行高必须固定。
+//    行高**唯一真相是 CSS 的 `--queue-row-h`**（ADR-0001），这里只读不写。
+
+/**
+ * 从 CSS 读行高（`--queue-row-h`）—— JS 里不许再写一个数字。
+ *
+ * ⚠️ 读不到时**必须让人看见**，不许悄悄用一个数字顶上：
+ *    行高与 CSS 不一致时，滚动条高度是错的（滚到底看不到最后一条），
+ *    但界面"看着正常" ⇒ 这种错最难查。读不到只可能是 CSS 变量被改名 / 样式没加载。
+ */
+let queueRowHeightWarned = false;
+function queueRowHeight() {
+  const raw = getComputedStyle(document.documentElement).getPropertyValue('--queue-row-h');
+  const px = Number.parseFloat(raw);
+  if (Number.isFinite(px) && px > 0) return px;
+  if (!queueRowHeightWarned) {
+    queueRowHeightWarned = true;
+    notice('待发行高读不到（--queue-row-h），列表滚动可能不准');
+  }
+  // 仍然给一个值让界面能用；提示已经发过一次，不重复打扰。
+  return 84;
+}
+
+/** 当前待发窗口的缓存：滚动只重画这一窗口，不重建状态。 */
+let queueWindow = { start: 0, end: 0 };
+
 function renderQueue() {
   $('queueCount').textContent = `${queue.length} 条`;
   syncPublishButton();
 
   const list = $('queueList');
+  // ⚠️ **先把滚动位置存下来**：`clear(list)` 会清空内容，浏览器随即把
+  //    `scrollTop` 归零 ⇒ 下面算窗口时读到的就是 0，滚到底永远画顶部。
+  const keepScroll = list.scrollTop;
+
   clear(list);
+  // 非空 ⇒ 走虚拟滚动（固定行高 + spacer）。空态不需要，也不该有固定行高。
+  list.classList.toggle('is-virtual', queue.length > 0);
   if (queue.length === 0) {
+    queueWindow = { start: 0, end: 0 };
     list.appendChild(el('div', 'empty', '待发为空'));
     return;
   }
-  queue.forEach((item, index) => {
-    const row = el('div', 'queue-row');
 
-    // **左上角那块 = 这张要发的垫图本身**（没有垫图才退回占位图标）。
-    //
-    // ⚠️ 原先左边永远是个占位图标，垫图只在下面写一句「垫图 1 张」——
-    //    等于让用户在**发布前看不见自己垫的是哪张**。而垫图选错、整张图就全错，
-    //    这是待发这一步唯一该核对的东西 ⇒ 给到左上角、给大、**一个字也不写**。
-    const thumb = el('div', 'queue-thumb');
-    const firstRef = (item.refs || [])[0];
-    if (firstRef) {
-      thumb.classList.add('is-ref');
-      const img = document.createElement('img');
-      img.src = refSrc(firstRef);
-      img.alt = '垫图';
-      img.loading = 'lazy';
-      img.decoding = 'async';
-      if (item.refs.length > 1) {
-        img.title = `这条有 ${item.refs.length} 张垫图，这里显示的是第一张`;
-      }
-      thumb.appendChild(img);
-    } else {
-      thumb.appendChild(svgIcon('i-img', 'icon'));
-    }
-    row.appendChild(thumb);
+  const rowH = queueRowHeight();
+  const viewH = list.clientHeight || 0;
+  // 视口还没量出来（首次渲染 / 面板收起）：先画前几十行，下一帧滚动事件会纠正。
+  const win = viewH > 0
+    ? queueViewport(keepScroll, viewH, rowH, queue.length)
+    : { start: 0, end: Math.min(queue.length, 30) };
+  queueWindow = win;
 
-    const text = el('div', 'task-text');
-    text.appendChild(el('div', 'task-prompt', item.prompt));
-    // ⚠️ 「垫图 N 张」这几个字**已删**：图就在左边摆着，再写一遍是重复。
-    text.appendChild(el('div', 'task-reason', [item.model, item.ratio, item.size].join(' · ')));
-    // 垫图读不到：**必须写出来**（图是白板，不写原因等于界面撒谎）。
-    if (item.refsError) text.appendChild(el('div', 'task-reason', `垫图读不到：${item.refsError}`));
-    row.appendChild(text);
+  // 上下 spacer 撑出真实滚动高度 —— **不许用容器 padding**：
+  // `clientHeight` 含 padding，会污染视口计算（plan 31 第一版就是这么错的）。
+  const frag = document.createDocumentFragment();
+  if (win.start > 0) {
+    const top = el('div', 'queue-spacer');
+    top.style.height = `${win.start * rowH}px`;
+    frag.appendChild(top);
+  }
+  for (let index = win.start; index < win.end; index += 1) {
+    frag.appendChild(queueRow(queue[index], index));
+  }
+  if (win.end < queue.length) {
+    const bottom = el('div', 'queue-spacer');
+    bottom.style.height = `${(queue.length - win.end) * rowH}px`;
+    frag.appendChild(bottom);
+  }
+  list.appendChild(frag);
 
-    // 「编辑」：载入编辑区改提示词 / 换垫图，改完再发（草稿与手动任务都能改）。
-    const edit = el('button', 'queue-edit', '编辑');
-    edit.title = '载入编辑区，改完再发';
-    edit.addEventListener('click', () => {
-      void editQueueItem(item);
-    });
-    row.appendChild(edit);
+  // 内容重建后把滚动位置放回去（上面算窗口用的就是这个值，两者必须一致）。
+  list.scrollTop = keepScroll;
 
-    // 查8：删除键**常显**（不做 hover 才出现）
-    const remove = el('button', 'queue-remove', '×');
-    remove.title = '从待发移除';
-    remove.addEventListener('click', () => {
-      queue.splice(index, 1);
-      renderQueue();
-      // 草稿还要从后端删：不删的话下一轮 `syncDrafts` 会把它加回来。
-      if (item.draftId) forgetDrafts([item.draftId]);
-    });
-    row.appendChild(remove);
-    list.appendChild(row);
+  // 只量刚画出来的这十几行（推到 rAF + IntersectionObserver，见 `scheduleClipMeasure`）。
+  scheduleClipMeasure(list);
+}
+
+/**
+ * 待发的一行。
+ *
+ * ⚠️ 行高固定（CSS `--queue-row-h`），所以垫图**只画第一张 + 「+N」角标** ——
+ *    张数没丢，只是不再撑高整行。这是「几千条」的代价，用户已裁定接受（plan 33 §4.1）。
+ */
+function queueRow(item, index) {
+  const row = el('div', 'queue-row');
+  row.dataset.index = String(index);
+
+  // 顶排：垫图列 + 内容列 —— 与看板任务卡**同一份实现**（`taskTop`）。
+  const facts = el('div', 'task-facts');
+  facts.appendChild(el('span', 'fact', [item.model, item.ratio, item.size].join(' · ')));
+  // 垫图读不到：**必须写出来**（图是白板，不写原因等于界面撒谎）。
+  if (item.refsError) {
+    facts.appendChild(el('span', 'fact is-missing', `垫图读不到：${item.refsError}`));
+  }
+  row.appendChild(taskTop({
+    refs: item.refs || [],
+    head: null, // 待发没有状态：草稿不是任务，没有状态可显示
+    prompt: item.prompt,
+    facts,
+    moreRefs: true, // 固定行高：多出来的垫图折成「+N」
+  }));
+
+  // 「编辑」：载入编辑区改提示词 / 换垫图，改完再发（草稿与手动任务都能改）。
+  const edit = el('button', 'queue-edit', '编辑');
+  edit.title = '载入编辑区，改完再发';
+  edit.addEventListener('click', () => {
+    void editQueueItem(item);
+  });
+  row.appendChild(edit);
+
+  // 查8：删除键**常显**（不做 hover 才出现）
+  const remove = el('button', 'queue-remove', '×');
+  remove.title = '从待发移除';
+  remove.addEventListener('click', () => {
+    // ⚠️ 按下标删：虚拟滚动下 DOM 里只有一部分行，按对象找会找不到。
+    queue.splice(index, 1);
+    renderQueue();
+    // 草稿还要从后端删：不删的话下一轮 `syncDrafts` 会把它加回来。
+    if (item.draftId) forgetDrafts([item.draftId]);
+  });
+  row.appendChild(remove);
+  return row;
+}
+
+/**
+ * 待发列表滚动 —— 只重画可见窗口，rAF 合并（滚动事件一秒能来几十次）。
+ *
+ * ⚠️ 滚动位置的保存与恢复**只在 `renderQueue` 里做**（它 `clear()` 前存、
+ *    append 后回填）。这里不许再存一次 —— 同一件事两处做，改一处就会分叉。
+ */
+let queueScrollRaf = 0;
+function onQueueScroll() {
+  if (queueScrollRaf) return;
+  queueScrollRaf = requestAnimationFrame(() => {
+    queueScrollRaf = 0;
+    const list = $('queueList');
+    const win = queueViewport(list.scrollTop, list.clientHeight, queueRowHeight(), queue.length);
+    // 窗口没变就不重画（同一窗口内滚动不该有代价）。
+    if (win.start === queueWindow.start && win.end === queueWindow.end) return;
+    renderQueue();
   });
 }
 
@@ -1491,15 +1700,21 @@ async function syncDrafts() {
     const signature = drafts.map((draft) => draft.id).join(',');
     if (signature === draftsSignature) return;
     draftsSignature = signature;
+    // ⚠️ 两条循环都用 **Set** 判存在，不许用 `queue.some(...)` / `drafts.some(...)`：
+    //    那是 O(草稿数 × 队列长度)。4000 条时每来一条要 99.8ms，
+    //    而 Set 版恒为 33ms（plan 33 体检修正）。
+    const backendIds = new Set(drafts.map((draft) => draft.id));
     // ① 后端已经没有的草稿：从队列移除（别人删了 / 已经发掉）。
     for (let index = queue.length - 1; index >= 0; index -= 1) {
       const id = queue[index].draftId;
-      if (id && !drafts.some((draft) => draft.id === id)) queue.splice(index, 1);
+      if (id && !backendIds.has(id)) queue.splice(index, 1);
     }
     // ② 后端有、队列里没有的：走唯一入队入口 `enqueue`（每份独立 refs 数组）。
+    const queuedIds = new Set();
+    for (const item of queue) if (item.draftId) queuedIds.add(item.draftId);
     for (const draft of drafts) {
       if (draftsRemoving.has(draft.id)) continue;
-      if (queue.some((item) => item.draftId === draft.id)) continue;
+      if (queuedIds.has(draft.id)) continue;
       enqueue(
         {
           prompt: draft.prompt,
@@ -4017,6 +4232,9 @@ window.addEventListener('DOMContentLoaded', async () => {
     queuedOpen = !queuedOpen;
     renderBoardNow();
   });
+
+  // 待发列表滚动 ⇒ 只重画可见窗口（虚拟滚动）。rAF 合并，见 `onQueueScroll`。
+  $('queueList').addEventListener('scroll', onQueueScroll, { passive: true });
 
   bindBoardMenu();
   $('btnAutoConfirm').addEventListener('click', toggleAutoConfirm);
