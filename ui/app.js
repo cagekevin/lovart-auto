@@ -765,6 +765,17 @@ function renderBoard(data) {
   // 提示词「有没有被裁」要量一次才知道（CSS 判不了溢出）。
   // ⚠️ **推到 rAF**，且只量视口内 —— 同步量会让「建 N 张卡」退化成 O(N²)（plan 33）。
   scheduleClipMeasure($('boardBody'));
+
+  // ⚠️ **计时在这里统一更新一次**（plan 35 体检修正）：
+  //    `reconcileCards` 会**复用**没变的卡片，而「已持续 X」那格不进内容指纹
+  //    （它每秒都变，进了就等于每秒全量重建）。所以复用的卡里那格会停在旧文案上。
+  //    放在 `renderBoard` 里而不是调用方：`renderBoard` 有三个入口
+  //    （轮询 / `renderBoardNow` / 展开收起），漏一个就是「计时冻住」。
+  applyElapsed(
+    tasks
+      .filter((task) => task.stateSinceText)
+      .map((task) => ({ id: task.id, text: task.stateSinceText })),
+  );
 }
 
 /** 这条能不能做某动作 —— **判据来自 Rust 下发的 `actions`**（状态表那一列），前端不判。 */
@@ -841,6 +852,8 @@ function cardSignature(task) {
     task.group === 'finished' ? (task.stateSince || 0) : '',
     task.abnormal ? `${task.abnormal.kind}:${task.abnormal.reason}` : '',
     task.error || '',
+    // `missingArtifact` 决定要不要画「产物缺失」那块占位，变了就得重建。
+    task.missingArtifact ? 'm' : '-',
     // `actions` 决定卡片上有哪些按钮，变了就得重建。
     (task.actions || []).join(','),
     // 提示词与垫图本身：换了就要重建（换垫图重跑时状态可能不动）。
