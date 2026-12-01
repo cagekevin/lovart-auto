@@ -686,14 +686,14 @@ function renderBoard(data) {
 
   // 在跑：卡片
   const runningList = $('runningList');
-  clear(runningList);
   if (running.length === 0) {
+    clear(runningList);
+    runningCards.clear();
     runningList.appendChild(el('div', 'empty', tasks.length ? '无进行中任务' : '暂无任务'));
   } else {
-    // Fragment 一次 append（理由同 `doneList`）。
-    const frag = document.createDocumentFragment();
-    for (const task of running) frag.appendChild(taskCard(task));
-    runningList.appendChild(frag);
+    // ⚠️ **按 id 复用**：处理中 = 待发发出去的那批，2000 条很常见，
+    //    而跑批时每 3 秒都会走到这里。整块重建 2000 张卡会占满主线程（plan 35）。
+    reconcileCards(runningList, running, runningCards);
   }
 
   // 「要你处理」—— **你不点它就不动**的那些（判据在 Rust：`task_group` 的 `waiting`）。
@@ -703,11 +703,11 @@ function renderBoard(data) {
   show($('waitingGroup'), waiting.length > 0);
   $('waitingMeta').textContent = `${waiting.length} 条`;
   const waitingList = $('waitingList');
-  clear(waitingList);
   if (waiting.length > 0) {
-    const frag = document.createDocumentFragment();
-    for (const task of waiting) frag.appendChild(taskCard(task));
-    waitingList.appendChild(frag);
+    reconcileCards(waitingList, waiting, waitingCards);
+  } else {
+    clear(waitingList);
+    waitingCards.clear();
   }
 
   // 排队中：一个计数条
@@ -717,11 +717,11 @@ function renderBoard(data) {
   $('queuedHint').textContent = queuedOpen ? '收起' : '展开';
   const queuedList = $('queuedList');
   show(queuedList, queuedOpen && queued.length > 0);
-  clear(queuedList);
   if (queuedOpen && queued.length > 0) {
-    const frag = document.createDocumentFragment();
-    for (const task of queued) frag.appendChild(taskCard(task));
-    queuedList.appendChild(frag);
+    reconcileCards(queuedList, queued, queuedCards);
+  } else {
+    clear(queuedList);
+    queuedCards.clear();
   }
 
   // 已完成
@@ -740,18 +740,18 @@ function renderBoard(data) {
 
   const doneList = $('doneList');
   show(doneList, doneOpen && finished.length > 0);
-  clear(doneList);
   if (doneOpen) {
     if (finished.length === 0) {
+      clear(doneList);
+      doneCards.clear();
       doneList.appendChild(el('div', 'empty', '暂无已结束任务'));
     } else {
-      // ⚠️ **Fragment 一次 append**，不逐张 appendChild。
-      //    逐张 append 会让每张卡都触发一次布局（已完成可能几千张）⇒ 平方级。
-      //    实测（plan 33）：3200 张逐张 306ms 里，建卡本身只占很小一部分。
-      const frag = document.createDocumentFragment();
-      for (const task of finished) frag.appendChild(taskCard(task));
-      doneList.appendChild(frag);
+      // 同样按 id 复用：已完成可能几千张，而展开时每轮轮询都会走到这里。
+      reconcileCards(doneList, finished, doneCards);
     }
+  } else {
+    clear(doneList);
+    doneCards.clear();
   }
 
   // 「停止」只在**真的能停**的时候出现 —— 没有批次在跑时它是个死按钮，
@@ -767,8 +767,85 @@ function renderBoard(data) {
   scheduleClipMeasure($('boardBody'));
 }
 
-/** 这条能不能做某动作 —— **判据来自 Rust 下发的 `actions`**（状态表那一列），前端不判。 */
-const canDo = (task, name) => (task.actions || []).includes(name);
+/**
+ * 按 id **复用**已有卡片，只重建真正变了的那几张（plan 35）。
+ *
+ * ── 为什么必须这样 ────────────────────────────────────────────────────
+ * 处理中 = 待发发出去的那批：**草稿有多少条，处理中就有多少条**（2000 条很常见）。
+ * 而 `boardSignature` 含所有任务状态 ⇒ 跑批时每 3 秒签名必变 ⇒ 整块重建。
+ * 2000 张卡每 3 秒重建一次，主线程被占满，界面就是"卡"。
+ *
+ * 但每轮真正变的只有几条（那几条进度 / 状态动了），其余 1990 多条一个字节都没变。
+ * 所以按 id 把**没变的 DOM 直接挪过来**，只给变了的重建。
+ *
+ * ── 为什么用「内容指纹」而不是「只比 status」──────────────────────────
+ * 卡片上还有「已持续 X」「产物文件名」「垫图」「错误块」等，只比 status 会漏掉
+ * 它们的变化（那正是「换垫图重跑，卡片没更新」的成因）。
+ * 指纹用一个**廉价**的字段拼串：只拼卡片真的会渲染、且可能变的那些。
+ *
+ * @param {Element}        list   容器
+ * @param {object[]}       tasks  这一轮要显示的任务
+ * @param {Map<string,{node:Element,sig:string}>} cache 上一轮的缓存（会被原地更新）
+ */
+function reconcileCards(list, tasks, cache) {
+  const next = new Map();
+  const frag = document.createDocumentFragment();
+  for (const task of tasks) {
+    const sig = cardSignature(task);
+    const hit = cache.get(task.id);
+    if (hit && hit.sig === sig && hit.node.isConnected) {
+      // 内容没变：把**已有的 DOM 节点**挪过来，不重建。
+      next.set(task.id, hit);
+      frag.appendChild(hit.node);
+    } else {
+      const node = taskCard(task);
+      next.set(task.id, { node, sig });
+      frag.appendChild(node);
+    }
+  }
+  // 一次 append 换掉整块（Fragment 已经把节点搬走了，这里只是落位）。
+  clear(list);
+  list.appendChild(frag);
+  cache.clear();
+  for (const [id, entry] of next) cache.set(id, entry);
+}
+
+/**
+ * 一张卡的「内容指纹」—— 只拼**卡片真的会渲染**且**可能变**的字段。
+ *
+ * ⚠️ 漏字段 = 卡片不更新（比慢更糟）；多字段 = 白重建（只是慢一点）。
+ *    所以这里宁可多拼几个，但绝不拼 `elapsed` 那种每秒都变的（它走
+ *    `[data-elapsed]` 原地更新，不进指纹 —— 否则每秒全量重建）。
+ */
+function cardSignature(task) {
+  const files = task.filesPresent || [];
+  const present = files.filter((entry) => entry.present).length;
+  return [
+    task.status,
+    task.statusLabel || '',
+    task.group,
+    present,
+    files.length,
+    task.following ? 'f' : '-',
+    taskRefFiles(task).length,
+    task.attempts || 0,
+    task.timeoutCount || 0,
+    // 已结束的显示绝对时刻（静态，可以进）；active 的「已持续」是动态的，不进。
+    task.group === 'finished' ? (task.stateSince || 0) : '',
+    task.abnormal ? `${task.abnormal.kind}:${task.abnormal.reason}` : '',
+    task.error || '',
+    // `actions` 决定卡片上有哪些按钮，变了就得重建。
+    (task.actions || []).join(','),
+    // 提示词与垫图本身：换了就要重建（换垫图重跑时状态可能不动）。
+    task.prompt || '',
+  ].join('\u0001');
+}
+
+/** 三组列表各自的卡片缓存（id → {node, sig}）。分组切换时清空，避免串组。 */
+const runningCards = new Map();
+const waitingCards = new Map();
+const queuedCards = new Map();
+const doneCards = new Map();
 
 /**
  * 「确认并继续」的完整流程（卡片上那个常显按钮用它）。
