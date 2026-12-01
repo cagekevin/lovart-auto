@@ -1340,9 +1340,6 @@ button.task-thumb { cursor: grab; }
   flex-wrap: wrap;
   gap: var(--sp-2);
   margin-bottom: var(--sp-3);
-  /* 右上角那个 ⋯ 是绝对定位、浮在上面 —— 垫图铺满一行时会被它压住。
-   * 给这一列右边留出按钮的宽度，图最多铺到按钮左边为止。 */
-  padding-right: calc(var(--h-btn-sm) + var(--sp-2));
 }
 
 /* 顺序 = 提交顺序（见 `refStrip.js` 的排序回调）⇒ 抓手光标 + 关掉触摸滚动/文字选择。
