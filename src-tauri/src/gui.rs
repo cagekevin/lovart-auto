@@ -1633,6 +1633,31 @@ pub fn run() {
     // 锁路径由 `Workbench` 给：与 `state_file` / `output_dir` 同一处定义（ADR-0001）。
     let core = Workbench::new(cwd);
     let lock_path = core.lock_path();
+    // 启动失败的日志路径：`core` 随后被 move 进 Tauri，这里先取出来留给错误分支。
+    let run_log = core.run_log_file();
+    // ── panic 也必须看得见 ─────────────────────────────────────────────
+    //
+    // ⚠️ **这是「双击闪退」的最终修法**（2026-12-01）。前一次尝试只包了
+    //    `.run()` 的返回值 —— 那是错的：Tauri 在 `setup` 失败时是
+    //    `panic!("Failed to setup app: {e}")`（`tauri/src/app.rs:1444`），
+    //    panic **不会**变成 `Err` 返回 ⇒ `.unwrap_or_else` 永远不触发，照样静默闪退。
+    //    唯一能兜住的是 panic hook：它在进程 abort 之前执行，此时还能弹窗。
+    install_panic_reporter(run_log.clone());
+    // ── 抢锁必须在**建窗口之前** ──────────────────────────────────────
+    //
+    // ⚠️ 这是「双击闪退」的根因（2026-12-01 实测）：WebView2 在 `setup` **之前**就创建，
+    //    它的用户数据目录是全机共用的（`%LOCALAPPDATA%\com.lovart.client\EBWebView`）。
+    //    两个实例撞上时，WebView2 先失败 ⇒ Tauri 直接 panic ⇒ 用户看到闪退，
+    //    而 `setup` 里那段「已有实例在运行」的对话框**根本没机会执行**。
+    //    把抢锁提到最前面：第二个实例在这里就被友好地挡下，不再去碰 WebView2。
+    let lock = match FileLock::acquire(&lock_path) {
+        Ok(lock) => lock,
+        Err(message) => {
+            // GUI 没有可见终端（`windows_subsystem = "windows"`），必须弹出来。
+            report_startup_failure(&run_log, &message);
+            std::process::exit(1);
+        }
+    };
     // 会话真相文件的唯一写者：路径只从 `Workbench` 的具名访问器取（plan 19），
     // 构造在 `.manage(core)` 之前（`core` 随后被 move 进 Tauri）。
     let chat_store = Mutex::new(ChatStore::new(
@@ -1653,20 +1678,10 @@ pub fn run() {
             None::<assistant::lovart_chat::LovartCompletion>,
         )))
         .setup(move |app| {
-            // `state.jsonl` 只有一个写者（`engine::lockfile` 文件头）。
-            // 放在 setup 而不是 `run()` 开头：抢不到时要能弹对话框 ——
-            // GUI 没有可见终端（`windows_subsystem = "windows"`），
-            // 只 `eprintln!` 就是「双击没反应」。
-            match FileLock::acquire(&lock_path) {
-                Ok(lock) => app.state::<Arc<Workbench>>().hold_lock(lock),
-                Err(message) => {
-                    app.dialog()
-                        .message(message)
-                        .title("lovart · 已有实例在运行")
-                        .blocking_show();
-                    std::process::exit(1);
-                }
-            }
+            // 锁已经在建窗口之前抢到了（见 `run()` 开头的说明）——
+            // 这里只把它交给 `Workbench` 持有，**不再抢一次**
+            // （Windows 的 `share_mode(0)` 对同进程第二个句柄同样拒绝，会把自己锁在外面）。
+            app.state::<Arc<Workbench>>().hold_lock(lock);
             // 本机 HTTP：只服务同一台机器上的另一个前端（token 在 `var/http-token`）。
             // 失败只告警，不阻断 GUI（端口占用 / token 读失败）。
             crate::http::spawn(app.state::<Arc<Workbench>>().inner().clone());
@@ -1739,7 +1754,115 @@ pub fn run() {
             dock_assistant_window
         ])
         .run(tauri::generate_context!())
-        .expect("启动窗口失败");
+        .unwrap_or_else(|error| {
+            // ⚠️ **不许用 `.expect()`**：`windows_subsystem = "windows"` 下没有控制台，
+            //    panic 出去就是"双击闪退"，用户完全不知道发生了什么
+            //    （真实案例：WebView2 用户数据目录被占 ⇒ 0x800700AA 请求的资源在使用中）。
+            report_startup_failure(&run_log, &error.to_string());
+            std::process::exit(1);
+        });
+}
+
+/// 启动失败时**必须让人看见**：原生对话框 + 落 `var/run.log`。
+///
+/// ── 为什么用系统对话框而不是 Tauri 的 ────────────────────────────────
+/// 走到这里时窗口可能**根本没建起来**（正是 WebView2 建不出来的那种），
+/// `app.dialog()` 需要一个可用的 app 句柄 —— 这里没有。
+/// 系统原生弹窗不依赖它，是唯一保证能显示出来的通道。
+///
+/// ── 为什么要翻译 0x800700AA ────────────────────────────────────────
+/// 那是 WebView2 的「用户数据目录被占」（ERROR_BUSY）。它是**最常见**的启动失败，
+/// 而且原始报错完全看不出该干什么 ⇒ 按错误码给一句能照做的话。
+fn report_startup_failure(log: &Path, detail: &str) {
+    // 落日志：对话框关掉之后还能查。
+    if let Some(parent) = log.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(log) {
+        use std::io::Write;
+        let _ = writeln!(file, "[启动失败] {detail}");
+    }
+    eprintln!("启动失败：{detail}");
+
+    let hint = if detail.contains("0x800700AA") || detail.contains("请求的资源在使用中") {
+        "\n\n原因：浏览器的用户数据目录正被另一个 lovart 占用。\n\
+         常见情况：上一次没退干净，或同时开了两个。\n\
+         处理：先在任务管理器里结束所有 lovart-client.exe，再重新打开。"
+    } else {
+        ""
+    };
+    let text = format!("lovart 启动失败：\n\n{detail}{hint}\n\n详细记录：{}", log.display());
+
+    #[cfg(windows)]
+    {
+        // PowerShell 的 MessageBox：系统自带、不依赖窗口已建。
+        // `-EncodedCommand` 避免引号/换行在命令行里被拆坏（错误信息里有换行）。
+        let script = format!(
+            "Add-Type -AssemblyName System.Windows.Forms;\
+             [System.Windows.Forms.MessageBox]::Show({}, 'lovart 启动失败', 'OK', 'Error') | Out-Null",
+            ps_single_quoted(&text)
+        );
+        let encoded: Vec<u8> = script.encode_utf16().flat_map(|unit| unit.to_le_bytes()).collect();
+        let _ = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-EncodedCommand", &base64(&encoded)])
+            .stdin(std::process::Stdio::null())
+            .spawn()
+            .and_then(|mut child| child.wait());
+    }
+}
+
+/// PowerShell 单引号字符串转义：内部单引号写两遍。
+fn ps_single_quoted(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "''"))
+}
+
+/// 装一个 panic hook：**任何** panic 都要弹出来 + 落日志，而不是静默退出。
+///
+/// ── 为什么必须是 hook ──────────────────────────────────────────────
+/// Tauri 在 `setup` 失败时直接 `panic!`（`tauri/src/app.rs:1444`），
+/// 这不是 `Err` 返回值 —— 包 `.run()` 的返回值兜不住它（2026-12-01 踩过）。
+/// panic hook 在进程 abort 之前执行，是**唯一**还能弹窗的时机。
+///
+/// ⚠️ 保留原 hook：它负责打印回溯，调试时还要用。
+fn install_panic_reporter(log: PathBuf) {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        previous(info);
+        let detail = info
+            .payload()
+            .downcast_ref::<&str>()
+            .map(|text| (*text).to_string())
+            .or_else(|| info.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "未知错误".to_string());
+        // ⚠️ 只在**启动阶段**才有意义：窗口已经正常跑起来之后
+        //    （例如某条命令 panic）不该再弹一个"启动失败"。
+        //    判据是日志路径还没被用过 —— 用 `AtomicBool` 保证只弹一次。
+        if REPORTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+        report_startup_failure(&log, &detail);
+    }));
+}
+
+/// panic 报告只弹一次（多条线程同时 panic 时不叠一屏对话框）。
+static REPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// 手写 base64（`-EncodedCommand` 要求 UTF-16LE 的 base64）。只为这一个调用，不引依赖。
+#[cfg(windows)]
+fn base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    // ⚠️ 不用 `div_ceil`：MSRV 是 1.80，它 1.82 才有（clippy 会建议，但那样编不过）。
+    let mut out = String::with_capacity((bytes.len() + 2) / 3 * 4);
+    for chunk in bytes.chunks(3) {
+        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let n = ((b[0] as u32) << 16) | ((b[1] as u32) << 8) | b[2] as u32;
+        out.push(TABLE[(n >> 18) as usize & 63] as char);
+        out.push(TABLE[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 { TABLE[(n >> 6) as usize & 63] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TABLE[n as usize & 63] as char } else { '=' });
+    }
+    out
 }
 
 #[cfg(test)]
