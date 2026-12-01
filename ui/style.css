@@ -821,6 +821,8 @@ button { cursor: pointer; color: inherit; }
   border-radius: var(--r-sm);
   background: var(--line-soft);
   overflow: hidden;
+  /* 「+N」角标要贴在**这张图**的右下角，所以定位上下文是图本身，不是整列 */
+  position: relative;
 }
 
 .task-ref img {
@@ -1080,6 +1082,25 @@ button { cursor: pointer; color: inherit; }
   border-radius: var(--r-lg);
   background: var(--bg);
   overflow: hidden;
+  /* ⚠️ `.composer` 自己也是 flex 列：**参数行必须永远可见**，
+   *    所以让出空间的是上面的输入区，不是参数行。
+   *    不加这条，窗口一矮就是「输入区吃掉全部高度 → 参数行被切半截」，
+   *    用户看到的正是「发送按钮没了」。 */
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* 参数行：固定高度，**不许被压缩** */
+.composer > .composer-bar {
+  flex: none;
+}
+
+/* 输入区：可以收缩（内容多了在内部滚），但不小于一行 */
+.composer > .composer-top {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: hidden;
 }
 
 /* 查1：间距只由区块自己给 padding，不用负 margin 往父容器外撑。
@@ -1129,9 +1150,15 @@ button.task-thumb { cursor: grab; }
  * `white-space: pre-wrap` 是必须的 —— 不写的话换行会被浏览器压成一个空格。 */
 .prompt-input {
   /* 竖向自适应**不用 JS**：块级元素本来就随内容长高，给个上限就够
-   * （maomao 那边用 JS 写 `style.height` 是因为它还有拖拽定高的功能，这里没有）。 */
+   * （maomao 那边用 JS 写 `style.height` 是因为它还有拖拽定高的功能，这里没有）。
+   *
+   * ⚠️ 上限**不能是写死的 360px**：窗口矮的时候（600px 高）输入区会把
+   *    `.panel-body` 整个吃掉，下面那排参数（模型 / 比例 / 尺寸 / 发送）
+   *    被 `overflow: hidden` 切掉半截 —— 用户看到的就是"发送按钮没了"。
+   *    改成跟着窗口高走：`min(360px, 40vh)`。1400×1000 下仍是 360px 不变，
+   *    600 高时自动收到 240px，参数行永远留得住。 */
   min-height: 96px;
-  max-height: 360px;
+  max-height: min(360px, 40vh);
   overflow-y: auto;
   padding: 0;
   outline: none;
@@ -1522,12 +1549,24 @@ select:focus { border-color: var(--ink); }
 
 /* 待发面板：滚动**交给列表自己**（虚拟滚动要自己管视口）。
  * ⚠️ 外层 `.panel-body` 必须改成 column + 不滚，否则列表被内容撑到全高、
- *    `clientHeight` 等于内容高度 ⇒ 视口算成整列，虚拟滚动等于没做。 */
+ *    `clientHeight` 等于内容高度 ⇒ 视口算成整列，虚拟滚动等于没做。
+ *
+ * ⚠️ 改成 flex 容器之后，**每个子项都变成可收缩的** —— 而 `.composer`（输入区）
+ *    有固定高度（textarea 96px + 参数行），一旦被压缩，最后那行「发送」按钮
+ *    会被裁掉一半（实测）。所以它必须 `flex: none`：输入区永远完整，
+ *    让出空间的是下面的列表（它本来就该滚）。
+ *    `.queue-head` / `.note` 同理，它们是固定高度的小块，不许被压。 */
 .panel-work > .panel-body {
   display: flex;
   flex-direction: column;
   overflow: hidden;
   min-height: 0;
+}
+
+.panel-work > .panel-body > .composer,
+.panel-work > .panel-body > .queue-head,
+.panel-work > .panel-body > .note {
+  flex: none;
 }
 
 .queue-list.is-virtual .queue-row {
@@ -1538,21 +1577,57 @@ select:focus { border-color: var(--ink); }
   overflow: hidden;
 }
 
+/* 固定行高下，内容列要把高度**用满**：
+ * 提示词吃掉剩余空间、事实行贴到底部。不加这条，`m · 1:1 · 1K` 会紧跟在
+ * 提示词下面、下半行空一大块（看着像行高错了）。
+ *
+ * ⚠️ 不能用 `height: 100%`：`.task-main` 的父级是 flex 容器（`.task-top`），
+ *    百分比高度在 `align-items: stretch` 下解析不出确定值 ⇒ 实测仍是 58.5px
+ *    （内容自然高），`margin-top: auto` 跟着失效。要用 flex 自己的伸展。
+ *
+ * ⚠️ 提示词**不许** `flex: 1 1 0` 去抢满剩余高度：短提示词只占一行时，
+ *    它会把下面撑出几十像素空白，事实行被推到行底、离文字很远。
+ *    改成按内容高度、由事实行 `margin-top: auto` 贴底 —— 短提示词时
+ *    文字与事实行相邻，长提示词时提示词被 `overflow: hidden` 裁掉。
+ *
+ * ⚠️ 裁的时候必须裁在**整行**上：可用高度是「行高 84 − padding 16 − 事实行 16.5 − gap 6」
+ *    ≈ 45.5px，除以行高 18 = 2.53 行 ⇒ 会露出半行字（实测 2.47 行）。
+ *    把高度钉成 `2 * 1lh`（36px）就只显示整行，第三行不会露出半截。 */
+.queue-list.is-virtual .queue-row .task-top {
+  height: 100%;
+}
+
+.queue-list.is-virtual .queue-row .task-main {
+  justify-content: flex-start;
+}
+
+.queue-list.is-virtual .queue-row .task-prompt {
+  flex: 0 1 auto;
+  max-height: calc(2 * 1lh);
+}
+
+.queue-list.is-virtual .queue-row .task-facts {
+  margin-top: auto;
+}
+
 .queue-spacer {
   flex: none;
 }
 
 /* 固定行高下，垫图只画第一张，其余折成「+N」—— 张数不丢，只是不再撑高整行。
- * ⚠️ 角标必须**绝对定位**在缩略图右下角：它一旦占一行，垫图列就变成
- *    56 + 6 + 14 = 76px，加上行内边距就超过 84 的行高（实测溢出 8px）。 */
+ *
+ * ⚠️ 角标必须**贴在缩略图右下角内部**，不能占额外高度：
+ *    行高 84 − 上下 padding 16 = 68px 可用，而缩略图本身 56px + 边框就接近 60，
+ *    角标一旦另起一行（+6 gap +14）就顶出边界、压到下面的事实行上（实测）。
+ *    所以用绝对定位压在图上，且**半透明底**保证图亮时也看得清。 */
 .task-ref-more {
   position: absolute;
-  right: -2px;
-  bottom: -2px;
+  right: 0;
+  bottom: 0;
   padding: 0 4px;
-  border-radius: var(--r-sm);
-  background: var(--bg-sub);
-  color: var(--ink-3);
+  border-radius: 0 var(--r-sm) 0 var(--r-sm);
+  background: rgb(0 0 0 / 62%);
+  color: #fff;
   font-size: var(--fs-xs);
   line-height: 14px;
   pointer-events: none;

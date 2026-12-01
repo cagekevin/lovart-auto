@@ -843,9 +843,12 @@ function taskTop({ refs, head, prompt, facts, moreRefs = false }) {
       col.appendChild(item);
     }
     if (moreRefs && refs.length > 1) {
+      // ⚠️ 角标是**第一张图按钮的子元素**，不是这一列的子元素：
+      //    `.task-ref` 有 `overflow: hidden`（图要裁圆角），挂在列上会被图的盒子挡在外面，
+      //    而且列高被图撑满后角标没有落脚处（实测会压到下面的事实行上）。
       const more = el('span', 'task-ref-more', `+${refs.length - 1}`);
       more.title = `另有 ${refs.length - 1} 张垫图`;
-      col.appendChild(more);
+      col.lastElementChild.appendChild(more);
     }
     top.appendChild(col);
   }
