@@ -252,6 +252,24 @@ function applyElapsed(items) {
 }
 
 /**
+ * 最近一次「已持续」文案（id → text）。**计时的唯一来源**。
+ *
+ * ── 为什么必须单独存 ──────────────────────────────────────────────────
+ * 后端只在**全量**载荷里带 `stateSinceText`，而跑批时每 3 秒回的是
+ * `{unchanged, elapsed}` —— 那之后 `lastBoardData` 就停在原地不动了。
+ * 展开 / 收起（`renderBoardNow`）却要用它重画，于是会把**那一刻的旧文案**
+ * 写回界面：点一下「排队中」计时跳回 6 分钟，再点一下又变回来（实测反馈）。
+ *
+ * 所以计时不许从 `lastBoardData` 里取，只从这份**每次轮询都刷新**的缓存取。
+ */
+let latestElapsed = [];
+
+/** 记下这一轮的时间文案（唯一的写入点，两处调用它）。 */
+function rememberElapsed(items) {
+  if (items && items.length) latestElapsed = items;
+}
+
+/**
  * 上游探针结果 —— **自动探测**，不靠人去查。
  *
  * ── 为什么前端必须自己探 ──────────────────────────────────────────
@@ -573,12 +591,20 @@ async function refreshBoardOnce() {
   //    自动确认开关与清空状态都进了后端的指纹 ⇒ 它们一变必然走全量，
   //    所以这里的 DOM 一定还是上一轮画好的那个状态。
   if (data.unchanged) {
+    rememberElapsed(data.elapsed);
     applyElapsed(data.elapsed);
     return;
   }
 
   // 这一份是全量载荷 ⇒ 存下来给**纯前端**的重画用（见 `renderBoardNow`）。
   lastBoardData = data;
+  // ⚠️ 全量载荷里的 `stateSinceText` 是**这一刻**的，同样记进实时缓存 ——
+  //    否则首次全量之后、第一轮 `unchanged` 之前，`latestElapsed` 还是空的。
+  rememberElapsed(
+    (data.tasks || [])
+      .filter((task) => task.stateSinceText)
+      .map((task) => ({ id: task.id, text: task.stateSinceText })),
+  );
 
   // 顶栏开关状态（切换后另有命令返回值即时刷新）。
   renderAutoConfirm(data.autoConfirm, data.autoConfirmed);
@@ -593,11 +619,11 @@ async function refreshBoardOnce() {
   if (signature === lastSignature) {
     // 结构没变 ⇒ 只把「已跑多久」原地改掉。
     // `stateSinceText` 只有生产中的任务才有值；变 null 时靠签名（含 status）重建整卡。
-    applyElapsed(
-      (data.tasks || [])
-        .filter((task) => task.stateSinceText)
-        .map((task) => ({ id: task.id, text: task.stateSinceText })),
-    );
+    const fresh = (data.tasks || [])
+      .filter((task) => task.stateSinceText)
+      .map((task) => ({ id: task.id, text: task.stateSinceText }));
+    rememberElapsed(fresh);
+    applyElapsed(fresh);
     return;
   }
   lastSignature = signature;
@@ -766,16 +792,13 @@ function renderBoard(data) {
   // ⚠️ **推到 rAF**，且只量视口内 —— 同步量会让「建 N 张卡」退化成 O(N²)（plan 33）。
   scheduleClipMeasure($('boardBody'));
 
-  // ⚠️ **计时在这里统一更新一次**（plan 35 体检修正）：
-  //    `reconcileCards` 会**复用**没变的卡片，而「已持续 X」那格不进内容指纹
-  //    （它每秒都变，进了就等于每秒全量重建）。所以复用的卡里那格会停在旧文案上。
-  //    放在 `renderBoard` 里而不是调用方：`renderBoard` 有三个入口
-  //    （轮询 / `renderBoardNow` / 展开收起），漏一个就是「计时冻住」。
-  applyElapsed(
-    tasks
-      .filter((task) => task.stateSinceText)
-      .map((task) => ({ id: task.id, text: task.stateSinceText })),
-  );
+  // ⚠️ **计时只从 `latestElapsed` 取，绝不用 `tasks[].stateSinceText`**：
+  //    `renderBoard` 除了轮询，还被 `renderBoardNow`（展开 / 收起）用
+  //    `lastBoardData` 这份**陈旧快照**调用。快照里的 `stateSinceText` 是
+  //    「全量那一刻」算出来的死字符串 —— 拿它写界面，点一下「排队中」计时
+  //    就跳回 6 分钟，再点一下又变回来（实测反馈的正是这个）。
+  //    `latestElapsed` 每次轮询都刷新，是唯一的实时来源（ADR-0001）。
+  applyElapsed(latestElapsed);
 }
 
 /** 这条能不能做某动作 —— **判据来自 Rust 下发的 `actions`**（状态表那一列），前端不判。 */
