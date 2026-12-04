@@ -91,6 +91,10 @@
 
 * { box-sizing: border-box; }
 
+/* 图片是「看」的，不是「选」的：WebView2 选中 <img> 会盖一层蓝，整张图看不清。
+ * 全局一条即可（大图 / 缩略图 / 垫图 / 对话附件共用），不在每个选择器重写。 */
+img { user-select: none; -webkit-user-select: none; -webkit-user-drag: none; }
+
 /*
  * ⚠️ **`hidden` 属性必须能压住一切 display**。
  *
