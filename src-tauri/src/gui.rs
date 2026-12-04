@@ -25,7 +25,7 @@ use crate::engine::state::{
 };
 use crate::engine::text::{read_text, read_text_required};
 use crate::service::wiring::to_client_deps;
-use crate::lovart::config::REQUEST_TIMEOUT_MS;
+use crate::lovart::config::CHAT_POLL_TIMEOUT;
 use crate::lovart::connection::{
     load_dot_env, reload_dot_env, resolve_connection, update_env_keys, AUTO_CONFIRM_KEY,
 };
@@ -1477,8 +1477,8 @@ async fn assistant_send(
                 Ok(deps) => deps,
                 Err(error) => return missing_credentials(format!("网关凭据不可用：{error}")),
             };
-            // 对话的总预算沿用出图那个"单请求"口径（plan 23 §5：不自造数值）
-            deps.task_timeout = std::time::Duration::from_millis(REQUEST_TIMEOUT_MS);
+            // 对话轮询预算 3 分钟（plan 36）；出图仍用 settings 的 90 分钟默认。
+            deps.task_timeout = CHAT_POLL_TIMEOUT;
             *guard = Some(assistant::lovart_chat::LovartCompletion::new(deps));
         }
         let transport = guard.as_ref().expect("刚建好");

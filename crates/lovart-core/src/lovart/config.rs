@@ -2,6 +2,8 @@
 //!
 //! 模型规格与别名表在 [`super::models`]（那张表要逐行比对，单独放）。
 
+use std::time::Duration;
+
 /// 所有端点共用的路径前缀。
 pub const PATH_PREFIX: &str = "/v1/openapi";
 
@@ -37,5 +39,19 @@ pub const TASK_TIMEOUT_MS: u64 = 90 * 60 * 1000;
 /// 单次 HTTP 请求超时（ms）：60 秒。与任务总超时分离，避免一次查询挂住整个任务。
 pub const REQUEST_TIMEOUT_MS: u64 = 60_000;
 
+/// AI 对话轮询总预算：3 分钟（`docs/plan/36`）。出图仍走 `TASK_TIMEOUT_MS`。
+pub const CHAT_POLL_TIMEOUT: Duration = Duration::from_secs(3 * 60);
+
 /// project 类型（上游枚举）。
 pub const PROJECT_TYPE: i64 = 3;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 对话轮询预算是3分钟且不等于单请求超时() {
+        assert_eq!(CHAT_POLL_TIMEOUT, Duration::from_secs(3 * 60));
+        assert_ne!(CHAT_POLL_TIMEOUT, Duration::from_millis(REQUEST_TIMEOUT_MS));
+    }
+}
