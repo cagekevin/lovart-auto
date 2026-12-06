@@ -1,0 +1,423 @@
+<!doctype html>
+<!--
+  编译区 · 图片 / 视频双模式 Mockup v1（2026-11-28）
+
+  ⚠️ 这是**设计稿**，浏览器直接打开看；不在 ui/ 里、不参与打包、不改任何生产代码。
+     落地需另写施工契约（本文件只定"长什么样"）。
+
+  设计判断（待用户裁定，见 Mock 页右下「设计要点」）：
+    · 双 Tab 放在**垫图那一行的行尾**（垫图通常只 1-2 张，右侧空着），
+      是**同一个编译区的两个态**，不是两条流程 —— 任务中心 / 待发 / 发布共用。
+      切 Tab 只换「怎么生成」那一排参数与垫图语义；提示词与垫图内容跨模式保留。
+    · 图片模式沿用现状（模型 / 比例 / 尺寸 / 预设 / 素材库 + 数量 / 发送）。
+    · 视频模式把「尺寸 / 预设」换成视频特有的「时长 / 运镜」，其余不动；
+      垫图语义从"垫图"变成"首帧参考"，提示词占位符点明"画面与运动"。
+    · 待发混在一起，每条带模式角标 —— 一次发布可同时含图片与视频任务。
+
+  令牌全部照抄 ui/style.css；卡片里的图片是 CSS 渐变占位，不是产品令牌。
+-->
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>编译区 · 图片/视频双模式 Mockup</title>
+<style>
+/* ══ 令牌：照抄 ui/style.css ═══════════════════════════════════════ */
+:root {
+  --r-sm: 6px; --r-md: 8px; --r-lg: 12px; --r-pill: 999px;
+  --fs-xs: 11px; --fs-sm: 12px; --fs-md: 13px; --fs-lg: 14px; --fs-xl: 20px;
+  --h-ctl: 32px; --h-btn: 30px; --h-btn-sm: 26px;
+  --sp-1: 6px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 22px;
+  --head-h: 46px; --board-w: 396px;
+  --bg: #ffffff;
+  --bg-sunken: #fafafa;
+  --bg-sub: #f4f4f5;
+  --bg-hover: #ececee;
+  --line: #e7e7e9;
+  --line-soft: #f1f1f3;
+  --ink: #18181b;
+  --ink-2: #6f6f78;
+  --ink-3: #a6a6ae;
+  --run: #2563eb;
+  --run-bg: #eff4ff;
+  --vid: #7c3aed;
+  --vid-bg: #f3efff;
+  --bad: #b91c1c;
+  --shadow: 0 1px 2px rgb(0 0 0 / 5%);
+  --shadow-dialog: 0 14px 44px rgb(0 0 0 / 24%);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body {
+  margin: 0; color: var(--ink); background: var(--bg-sunken);
+  font: var(--fs-md) / 1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+  -webkit-font-smoothing: antialiased; overflow: hidden;
+}
+button, input { font-family: inherit; }
+button { cursor: pointer; color: inherit; }
+.svg-defs { display: none; }
+.icon svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ══ Mock 控制条 ══════════════════════════════════════════════════ */
+.mock-bar {
+  position: fixed; inset: 0 0 auto; z-index: 100;
+  height: 52px; display: flex; align-items: center; gap: var(--sp-4);
+  padding: 0 var(--sp-4); border-bottom: 1px solid var(--line); background: var(--bg);
+}
+.mock-bar b { font-size: var(--fs-md); font-weight: 600; white-space: nowrap; }
+.mock-tabs { display: flex; gap: var(--sp-1); padding: 3px; border-radius: var(--r-md); background: var(--bg-sub); }
+.mock-tabs button {
+  height: var(--h-btn-sm); padding: 0 12px; border: none; border-radius: var(--r-sm);
+  background: transparent; color: var(--ink-2); font-size: var(--fs-sm); white-space: nowrap;
+}
+.mock-tabs button:hover { color: var(--ink); }
+.mock-tabs button.is-on { background: var(--bg); color: var(--ink); font-weight: 600; box-shadow: var(--shadow); }
+.mock-spec { margin-left: auto; color: var(--ink-3); font-size: var(--fs-xs); white-space: nowrap; }
+
+/* ══ 主界面示意 ════════════════════════════════════════════════════ */
+.stage { position: fixed; inset: 52px 0 0; overflow: auto; }
+.app-sim { min-height: 100%; display: flex; flex-direction: column; }
+.app-top {
+  flex: none; height: var(--head-h); display: flex; align-items: center; gap: var(--sp-2);
+  padding: 0 var(--sp-4); border-bottom: 1px solid var(--line); background: var(--bg);
+}
+.app-top .dot { width: 20px; height: 20px; border-radius: var(--r-sm); background: var(--ink); }
+.app-top .name { font-weight: 600; }
+.app-top .spacer { margin-left: auto; }
+.app-top .chip {
+  height: var(--h-btn-sm); padding: 0 10px; display: inline-flex; align-items: center;
+  border: 1px solid var(--line); border-radius: var(--r-md); color: var(--ink-2); font-size: var(--fs-xs);
+}
+.app-split { flex: 1; display: grid; grid-template-columns: var(--board-w) 1fr; min-height: 0; }
+
+/* ── 左：任务中心（简化，只为给编译区上下文）── */
+.app-board { border-right: 1px solid var(--line); padding: var(--sp-4); background: var(--bg-sunken); }
+.board-h { display: flex; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-4); }
+.board-h h2 { margin: 0; font-size: var(--fs-md); font-weight: 600; }
+.board-h .count { color: var(--ink-3); font-size: var(--fs-xs); }
+.board-group { font-size: var(--fs-xs); color: var(--ink-3); margin: var(--sp-4) 0 var(--sp-2); }
+.task-card {
+  display: flex; gap: var(--sp-3); padding: var(--sp-3); margin-bottom: var(--sp-2);
+  border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg);
+}
+.task-card .ph { width: 56px; height: 56px; flex: none; }
+.task-meta { min-width: 0; flex: 1; }
+.task-meta .ln { height: 8px; border-radius: var(--r-pill); background: var(--line-soft); margin-bottom: var(--sp-2); }
+.task-meta .ln.w80 { width: 80%; } .task-meta .ln.w55 { width: 55%; }
+.task-meta .st { font-size: var(--fs-xs); color: var(--ink-2); margin-top: var(--sp-1); }
+
+/* ── 右：工作台（重点）── */
+.app-editor { padding: var(--sp-4); background: var(--bg-sunken); min-width: 0; }
+
+/* 垫图行：垫图居左、模式 Tab 顶到行尾 —— 垫图通常只 1-2 张，右侧本来就空着。
+   查1：间距只由父容器 `.refs-row` 的 gap 给；`.refs` 用 flex:1 把 Tab 推到右边。 */
+.refs-row { display: flex; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-3); }
+
+/* 双 Tab —— 与垫图同一行，分段控件规格（与自绘下拉同一视觉语言）*/
+.mode-tabs { flex: none; display: inline-flex; gap: 2px; padding: 3px; border-radius: var(--r-md); background: var(--bg-sub); }
+.mode-tab {
+  display: inline-flex; align-items: center; gap: var(--sp-1);
+  height: var(--h-btn-sm); padding: 0 14px; border: none; border-radius: var(--r-sm);
+  background: transparent; color: var(--ink-2); font-size: var(--fs-sm); white-space: nowrap;
+}
+.mode-tab:hover { color: var(--ink); }
+.mode-tab.is-on { background: var(--bg); color: var(--ink); font-weight: 600; box-shadow: var(--shadow); }
+.mode-tab.is-on.mode-video { color: var(--vid); }
+.mode-tab svg { width: 13px; height: 13px; }
+
+.composer { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--bg); overflow: hidden; }
+.composer-top { padding: var(--sp-3) var(--sp-4); }
+.refs { display: flex; flex-wrap: wrap; gap: var(--sp-2); flex: 1; min-width: 0; }
+.ref { position: relative; width: 56px; height: 56px; border: 1px solid var(--line); border-radius: var(--r-sm); overflow: hidden; }
+.ref .ph { width: 100%; height: 100%; }
+.ref-add {
+  width: 56px; height: 56px; border: 1px dashed var(--line); border-radius: var(--r-sm);
+  background: var(--bg-sunken); color: var(--ink-3); font-size: var(--fs-xl); line-height: 1;
+}
+.ref-add:hover { border-color: var(--ink-3); color: var(--ink-2); }
+.prompt-input {
+  min-height: 96px; padding: 0; outline: none; color: var(--ink);
+  font-size: var(--fs-lg); line-height: 1.7;
+}
+.prompt-input .muted { color: var(--ink-3); }
+.prompt-chip {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 170px; height: 22px;
+  margin: 0 1px; padding: 0 6px 0 3px; border: 1px solid var(--line); border-radius: var(--r-pill);
+  background: var(--bg-sub); font-size: var(--fs-xs); color: var(--ink-2); vertical-align: baseline;
+}
+.prompt-chip .ph { width: 16px; height: 16px; border-radius: var(--r-sm); flex: none; }
+
+.composer-bar {
+  display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap;
+  padding: var(--sp-3) var(--sp-4); border-top: 1px solid var(--line); background: var(--bg-sub);
+}
+.bar-field { display: flex; align-items: center; gap: var(--sp-2); }
+.bar-label { font-size: var(--fs-xs); color: var(--ink-3); white-space: nowrap; }
+.select-btn {
+  height: var(--h-ctl); padding: 0 var(--sp-5) 0 10px; border: 1px solid var(--line); border-radius: var(--r-md);
+  background: var(--bg) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 12 12'><path d='M3 4.8L6 7.8 9 4.8' fill='none' stroke='%23a6a6ae' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/></svg>") no-repeat right 9px center;
+  font-size: var(--fs-sm); color: var(--ink); white-space: nowrap;
+}
+.select-btn:hover { border-color: var(--ink); }
+.select-btn.plain { padding-right: 10px; }
+.bar-tail { display: flex; align-items: center; gap: var(--sp-2); margin-left: auto; }
+.copies {
+  width: 56px; height: var(--h-ctl); padding: 0 8px; border: 1px solid var(--line);
+  border-radius: var(--r-md); background: var(--bg); font-size: var(--fs-sm);
+}
+.btn {
+  height: var(--h-btn); padding: 0 14px; border: 1px solid var(--line); border-radius: var(--r-md);
+  background: var(--bg); font-size: var(--fs-md); white-space: nowrap;
+}
+.btn:hover { background: var(--bg-sub); }
+.btn-primary { border-color: var(--ink); background: var(--ink); color: var(--bg); }
+.btn-primary.video { border-color: var(--vid); background: var(--vid); }
+.btn-quiet { border-color: transparent; color: var(--ink-2); font-size: var(--fs-sm); }
+.btn-danger { border-color: transparent; color: var(--bad); font-size: var(--fs-sm); }
+
+/* ── 待发 ── */
+.queue-head { display: flex; align-items: center; gap: var(--sp-2); margin: var(--sp-5) 0 var(--sp-2); }
+.queue-head h3 { margin: 0; font-size: var(--fs-md); font-weight: 600; }
+.queue-head .count { color: var(--ink-3); font-size: var(--fs-xs); }
+.queue-head .head-actions { margin-left: auto; display: flex; gap: var(--sp-1); }
+.queue-item {
+  display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg); margin-bottom: var(--sp-2);
+}
+.queue-item .ph { width: 40px; height: 40px; flex: none; border-radius: var(--r-sm); }
+.queue-item .qi-text { flex: 1; min-width: 0; font-size: var(--fs-sm); color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tag {
+  flex: none; display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px;
+  border-radius: var(--r-pill); font-size: var(--fs-xs); font-weight: 600;
+}
+.tag-img { background: var(--run-bg); color: var(--run); }
+.tag-vid { background: var(--vid-bg); color: var(--vid); }
+.panel-foot { display: flex; justify-content: flex-end; gap: var(--sp-2); margin-top: var(--sp-4); }
+
+/* ══ 图片占位（仅 Mockup 用）═════════════════════════════════════ */
+.ph { position: relative; overflow: hidden; background: linear-gradient(135deg, #dfe7f3, #c8d6ea 55%, #b9cbe4); }
+.ph::after { content: ""; position: absolute; left: 18%; right: 12%; bottom: 16%; height: 44%; background: linear-gradient(160deg, #8fa7c9, #6f88ac); clip-path: polygon(0 100%, 34% 22%, 56% 68%, 78% 34%, 100% 100%); }
+.ph.warm { background: linear-gradient(135deg, #f5e2cf, #e9c9a8 55%, #dcb58f); }
+.ph.warm::after { background: linear-gradient(160deg, #c99e73, #a97d55); }
+.ph.dark { background: linear-gradient(135deg, #1e293b, #334155 55%, #0f172a); }
+.ph.dark::after { background: linear-gradient(160deg, #475569, #334155); }
+.ph.video::before {
+  content: ""; position: absolute; z-index: 2; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  width: 0; height: 0; border-left: 10px solid #fff; border-top: 7px solid transparent; border-bottom: 7px solid transparent;
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 35%));
+}
+.dur { position: absolute; z-index: 2; right: 3px; bottom: 3px; padding: 0 4px; border-radius: 3px; background: rgb(0 0 0 / 60%); color: #fff; font-size: 9px; line-height: 14px; }
+
+/* ══ 设计要点浮层（仅 Mockup 用）═════════════════════════════════ */
+.notes-toggle {
+  position: fixed; right: var(--sp-4); bottom: var(--sp-4); z-index: 110;
+  height: var(--h-btn); padding: 0 14px; border: 1px solid var(--ink); border-radius: var(--r-pill);
+  background: var(--ink); color: var(--bg); font-size: var(--fs-sm);
+}
+.notes {
+  position: fixed; right: var(--sp-4); bottom: 52px; z-index: 110; width: min(420px, 88vw);
+  padding: var(--sp-4); border: 1px solid var(--line); border-radius: var(--r-lg);
+  background: var(--bg); box-shadow: var(--shadow-dialog);
+}
+.notes h4 { margin: 0 0 var(--sp-2); font-size: var(--fs-md); }
+.notes ol { margin: 0; padding-left: 18px; }
+.notes li { font-size: var(--fs-sm); color: var(--ink-2); line-height: 1.7; margin-bottom: var(--sp-2); }
+.notes b { color: var(--ink); }
+</style>
+</head>
+<body>
+
+<svg class="svg-defs" aria-hidden="true">
+  <symbol id="i-img" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.4"/><circle cx="8.6" cy="10" r="1.6"/><path d="M4.2 17.2l5-4.8 3.9 3.9 2.7-2.7 4 4"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.4"/><path d="M10 9l5 3-5 3z"/></symbol>
+</svg>
+
+<!-- Mock 控制条：快速对照两个态 -->
+<div class="mock-bar">
+  <b>编译区 · 图片/视频双模式</b>
+  <div class="mock-tabs" id="mockTabs">
+    <button type="button" data-mode="image" class="is-on">图片模式</button>
+    <button type="button" data-mode="video">视频模式</button>
+  </div>
+  <span class="mock-spec">设计稿 · 不进打包 · 落地另写施工契约</span>
+</div>
+
+<div class="stage">
+<div class="app-sim">
+  <div class="app-top">
+    <span class="dot"></span><span class="name">lovart</span>
+    <span class="spacer"></span>
+    <span class="chip">自动确认关</span>
+    <span class="chip">设置</span>
+  </div>
+
+  <div class="app-split">
+    <!-- ══ 任务中心（上下文）══ -->
+    <section class="app-board">
+      <div class="board-h"><h2>任务中心</h2><span class="count">3 条</span></div>
+      <div class="board-group">处理中</div>
+      <div class="task-card">
+        <div class="ph warm"></div>
+        <div class="task-meta"><div class="ln w80"></div><div class="ln w55"></div><div class="st">生成中 · 1 次</div></div>
+      </div>
+      <div class="task-card">
+        <div class="ph dark video"><span class="dur">8s</span></div>
+        <div class="task-meta"><div class="ln w80"></div><div class="ln w55"></div><div class="st">生成中 · 2 次</div></div>
+      </div>
+      <div class="board-group">已结束</div>
+      <div class="task-card">
+        <div class="ph"></div>
+        <div class="task-meta"><div class="ln w80"></div><div class="ln w55"></div><div class="st">已完成</div></div>
+      </div>
+    </section>
+
+    <!-- ══ 工作台：编译区 ══ -->
+    <section class="app-editor">
+
+      <div class="composer">
+
+        <!-- ══ 态一：图片模式 ══ -->
+        <div class="mode-view" id="viewImage">
+          <div class="composer-top">
+            <div class="refs-row">
+              <div class="refs">
+                <div class="ref"><div class="ph warm"></div></div>
+                <div class="ref"><div class="ph"></div></div>
+                <button class="ref-add" type="button" title="添加垫图">+</button>
+              </div>
+              <!-- 模式 Tab 与垫图同一行，顶到行尾；点它 = 切模式，三组 Tab 同步 -->
+              <div class="mode-tabs">
+                <button type="button" class="mode-tab is-on" data-mode="image">
+                  <svg class="icon"><use href="#i-img"/></svg>图片
+                </button>
+                <button type="button" class="mode-tab" data-mode="video">
+                  <svg class="icon"><use href="#i-play"/></svg>视频
+                </button>
+              </div>
+            </div>
+            <div class="prompt-input">一只戴围巾的橘猫坐在窗台，午后阳光，浅景深
+一个 <span class="prompt-chip"><span class="ph warm"></span>窗台参考</span> 的构图</div>
+          </div>
+          <div class="composer-bar">
+            <div class="bar-field"><span class="bar-label">模型</span><button class="select-btn" type="button">GPT Image 2.6 Medium</button></div>
+            <div class="bar-field"><span class="bar-label">比例</span><button class="select-btn" type="button">16:9</button></div>
+            <div class="bar-field"><span class="bar-label">尺寸</span><button class="select-btn" type="button">1536×1024</button></div>
+            <button class="select-btn plain" type="button">预设</button>
+            <button class="select-btn plain" type="button">素材库</button>
+            <div class="bar-tail">
+              <div class="bar-field"><span class="bar-label">数量</span><input class="copies" type="number" value="1" min="1" /></div>
+              <button class="btn btn-primary" type="button">发送</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- ══ 态二：视频模式 ══ -->
+        <div class="mode-view" id="viewVideo" hidden>
+          <div class="composer-top">
+            <div class="refs-row">
+              <div class="refs">
+                <div class="ref"><div class="ph dark"></div></div>
+                <button class="ref-add" type="button" title="添加首帧参考图">+</button>
+                <span class="bar-label">首帧参考（可选）</span>
+              </div>
+              <div class="mode-tabs">
+                <button type="button" class="mode-tab" data-mode="image">
+                  <svg class="icon"><use href="#i-img"/></svg>图片
+                </button>
+                <button type="button" class="mode-tab is-on" data-mode="video">
+                  <svg class="icon"><use href="#i-play"/></svg>视频
+                </button>
+              </div>
+            </div>
+            <div class="prompt-input"><span class="muted">描述画面与运动，例如：</span>镜头缓慢推进，海面日出，云层流动，电影感</div>
+          </div>
+          <div class="composer-bar">
+            <div class="bar-field"><span class="bar-label">模型</span><button class="select-btn" type="button">Kling 2.1</button></div>
+            <div class="bar-field"><span class="bar-label">比例</span><button class="select-btn" type="button">16:9</button></div>
+            <div class="bar-field"><span class="bar-label">时长</span><button class="select-btn" type="button">8 秒</button></div>
+            <div class="bar-field"><span class="bar-label">运镜</span><button class="select-btn" type="button">缓慢推进</button></div>
+            <button class="select-btn plain" type="button">素材库</button>
+            <div class="bar-tail">
+              <div class="bar-field"><span class="bar-label">数量</span><input class="copies" type="number" value="1" min="1" /></div>
+              <button class="btn btn-primary video" type="button">发送</button>
+            </div>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- ══ 待发：两态共用，每条带模式角标 ══ -->
+      <div class="queue-head">
+        <h3>待发</h3><span class="count" id="queueCount">3 条</span>
+        <div class="head-actions">
+          <button class="btn btn-quiet" type="button">编辑 JSONL</button>
+          <button class="btn btn-quiet" type="button">存为 JSONL</button>
+          <button class="btn btn-danger" type="button">清空</button>
+        </div>
+      </div>
+
+      <div class="queue-list" id="viewImageQueue">
+        <div class="queue-item"><div class="ph warm"></div><span class="qi-text">戴围巾的橘猫坐在窗台，午后阳光…</span><span class="tag tag-img">图片</span></div>
+        <div class="queue-item"><div class="ph"></div><span class="qi-text">极简产品摄影，白色背景，柔和阴影…</span><span class="tag tag-img">图片</span></div>
+        <div class="queue-item"><div class="ph dark video"><span class="dur">8s</span></div><span class="qi-text">镜头缓慢推进，海面日出…</span><span class="tag tag-vid">视频</span></div>
+      </div>
+
+      <div class="panel-foot">
+        <button class="btn btn-primary" type="button">发布任务</button>
+      </div>
+
+    </section>
+  </div>
+</div>
+</div>
+
+<button class="notes-toggle" id="notesToggle" type="button">设计要点</button>
+<div class="notes" id="notes" hidden>
+  <h4>这版定了什么 · 待你裁定</h4>
+  <ol>
+    <li><b>一个入口，两个态</b>：Tab 放在垫图那行的行尾（不单独占一行）；任务中心 / 待发 / 发布完全共用。切模式只是换「怎么生成」那排参数。</li>
+    <li><b>图片模式沿用现状</b>：模型 / 比例 / 尺寸 / 预设 / 素材库 + 数量 / 发送，一个控件没删。</li>
+    <li><b>视频模式只换差异项</b>：尺寸 / 预设 → 时长 / 运镜；垫图变「首帧参考」，提示词点明「画面与运动」。</li>
+    <li><b>切换不丢内容</b>：提示词与垫图跨模式保留，各模式记住自己上次的参数（避免来回切两次就白写）。</li>
+    <li><b>待发混排</b>：每条带「图片 / 视频」角标，一次发布可同时含两种任务。</li>
+  </ol>
+</div>
+
+<script>
+(function () {
+  var img = document.getElementById('viewImage');
+  var vid = document.getElementById('viewVideo');
+  var qImg = document.getElementById('viewImageQueue');
+  // 三组 Tab：图片态垫图行 / 视频态垫图行 / 顶部 Mock 控制条 —— 选中态统一同步
+  var groups = Array.prototype.slice.call(document.querySelectorAll('.mode-tabs'))
+    .concat([document.getElementById('mockTabs')]);
+
+  function setMode(m) {
+    var isVideo = m === 'video';
+    img.hidden = isVideo;
+    vid.hidden = !isVideo;
+    qImg.hidden = isVideo;
+    groups.forEach(function (group) {
+      Array.prototype.forEach.call(group.querySelectorAll('button'), function (b) {
+        b.classList.toggle('is-on', b.getAttribute('data-mode') === m);
+      });
+      var vTab = group.querySelector('[data-mode="video"]');
+      if (vTab) vTab.classList.toggle('mode-video', isVideo);
+    });
+  }
+  groups.forEach(function (group) {
+    group.addEventListener('click', function (e) {
+      var b = e.target.closest('button[data-mode]');
+      if (b) setMode(b.getAttribute('data-mode'));
+    });
+  });
+
+  var notes = document.getElementById('notes');
+  document.getElementById('notesToggle').addEventListener('click', function () {
+    notes.hidden = !notes.hidden;
+  });
+})();
+</script>
+</body>
+</html>
