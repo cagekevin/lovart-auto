@@ -507,6 +507,145 @@ fn resolve_preset_images(state: tauri::State<'_, Arc<Workbench>>, files: Vec<Str
     json!({ "ok": true, "images": images })
 }
 
+// ── 工作流模板（plan 41）──────────────────────────────────────────────
+//
+// 形状在 `lovart::workflow`、目录由 `Workbench::workflows_dir()` 决定；这里只做
+// 「取 State → 调核心 → 拼前端形状」。失败带 reason，措辞由前端 `workflowMessage` 翻译。
+// `definition` 原样存，后端不解读（与 `Preset.text` 同一立场）。
+
+fn workflow_err(error: &crate::lovart::workflow::WorkflowError) -> Value {
+    json!({ "ok": false, "reason": error.reason(), "detail": error.detail() })
+}
+
+#[tauri::command]
+fn get_workflows(state: tauri::State<'_, Arc<Workbench>>) -> Value {
+    match crate::lovart::workflow::load(&state.workflows_dir()) {
+        Ok(list) => json!({ "ok": true, "workflows": list }),
+        Err(error) => workflow_err(&error),
+    }
+}
+
+#[tauri::command]
+fn create_workflow(
+    state: tauri::State<'_, Arc<Workbench>>,
+    name: String,
+    definition: serde_json::Value,
+) -> Value {
+    let dir = state.workflows_dir();
+    let clean = name.trim().to_string();
+    if clean.is_empty() || definition.is_null() {
+        return workflow_err(&crate::lovart::workflow::WorkflowError::Empty);
+    }
+    let mut list = match crate::lovart::workflow::load(&dir) {
+        Ok(list) => list,
+        Err(error) => return workflow_err(&error),
+    };
+    let id = crate::lovart::workflow::new_id(&list);
+    let item = crate::lovart::workflow::Workflow {
+        id,
+        name: clean,
+        definition,
+    };
+    list.insert(0, item);
+    match crate::lovart::workflow::save(&dir, &list) {
+        Ok(()) => json!({ "ok": true }),
+        Err(error) => workflow_err(&error),
+    }
+}
+
+#[tauri::command]
+fn update_workflow(
+    state: tauri::State<'_, Arc<Workbench>>,
+    id: String,
+    name: String,
+    definition: serde_json::Value,
+) -> Value {
+    let dir = state.workflows_dir();
+    let clean = name.trim().to_string();
+    if clean.is_empty() || definition.is_null() {
+        return workflow_err(&crate::lovart::workflow::WorkflowError::Empty);
+    }
+    let mut list = match crate::lovart::workflow::load(&dir) {
+        Ok(list) => list,
+        Err(error) => return workflow_err(&error),
+    };
+    let Some(at) = list.iter().position(|item| item.id == id) else {
+        return workflow_err(&crate::lovart::workflow::WorkflowError::Missing);
+    };
+    list[at] = crate::lovart::workflow::Workflow {
+        id,
+        name: clean,
+        definition,
+    };
+    match crate::lovart::workflow::save(&dir, &list) {
+        Ok(()) => json!({ "ok": true }),
+        Err(error) => workflow_err(&error),
+    }
+}
+
+#[tauri::command]
+fn remove_workflow(state: tauri::State<'_, Arc<Workbench>>, id: String) -> Value {
+    let dir = state.workflows_dir();
+    let mut list = match crate::lovart::workflow::load(&dir) {
+        Ok(list) => list,
+        Err(error) => return workflow_err(&error),
+    };
+    let before = list.len();
+    list.retain(|item| item.id != id);
+    if list.len() == before {
+        return workflow_err(&crate::lovart::workflow::WorkflowError::Missing);
+    }
+    match crate::lovart::workflow::save(&dir, &list) {
+        Ok(()) => json!({ "ok": true }),
+        Err(error) => workflow_err(&error),
+    }
+}
+
+/// 前端拖入 / 选中的图 → 落进 `data/workflows/`，返回 `{file,path,label}`（保序同长）。
+/// 与 `import_preset_images` 逐行同法，只换目录。
+#[tauri::command]
+async fn import_workflow_images(
+    state: tauri::State<'_, Arc<Workbench>>,
+    inputs: Vec<String>,
+) -> Result<Value, String> {
+    let dir = state.workflows_dir();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut out = Vec::new();
+        for input in inputs {
+            let source = if input.to_lowercase().starts_with("data:") {
+                crate::engine::refs::ImageSource::Data { value: input }
+            } else {
+                crate::engine::refs::ImageSource::Path { value: input }
+            };
+            let path = crate::engine::refs::materialize_image(&dir, &source)?;
+            let file = Path::new(&path).file_name().unwrap_or_default().to_string_lossy().to_string();
+            let label = crate::engine::refs::label_of(&file);
+            out.push(json!({ "file": file, "path": path, "label": label }));
+        }
+        Ok(json!({ "ok": true, "images": out }))
+    })
+    .await
+    .map_err(|error| format!("导入工作流图片线程异常退出：{error}"))?
+}
+
+/// 取用时把 `file` 拼成绝对路径；不查存在（与 `resolve_preset_images` 同判据）。
+#[tauri::command]
+fn resolve_workflow_images(state: tauri::State<'_, Arc<Workbench>>, files: Vec<String>) -> Value {
+    let dir = state.workflows_dir();
+    let images: Vec<Value> = files
+        .into_iter()
+        .map(|file| {
+            let path = dir.join(&file);
+            json!({
+                "file": file,
+                "path": path.display().to_string(),
+                "label": crate::engine::refs::label_of(&file),
+            })
+        })
+        .collect();
+    json!({ "ok": true, "images": images })
+}
+
 // ── 素材库（plan 20）────────────────────────────────────────────────────
 //
 // **库 = `data/library/` 目录本身**：不建索引、不查引用、不弹「检测到新文件」。
@@ -1740,6 +1879,12 @@ pub fn run() {
             remove_preset,
             import_preset_images,
             resolve_preset_images,
+            get_workflows,
+            create_workflow,
+            update_workflow,
+            remove_workflow,
+            import_workflow_images,
+            resolve_workflow_images,
             list_library_images,
             send_to_library,
             remove_library_image,
@@ -1927,6 +2072,8 @@ mod tests {
             line: 1,
             ref_inputs: Some(vec!["C:/refs/a.png".to_string()]),
             ref_files: None,
+            run_id: None,
+            step_id: None,
         };
         let value = task_input_json(&task);
         assert_eq!(value["ratio"], json!("3:4"));

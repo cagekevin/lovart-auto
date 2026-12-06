@@ -392,6 +392,13 @@ impl Workbench {
         self.data_dir().join("presets")
     }
 
+    /// `data/workflows/`（工作流模板；`docs/plan/41`）。目录**不预建**：第一次保存模板时
+    /// 由 `workflow::save` 建，空目录不是它存在的证据。整表原子写 `manifest.json`，
+    /// 默认素材图与清单同目录（照 `presets_dir` 的布局）。
+    pub fn workflows_dir(&self) -> PathBuf {
+        self.data_dir().join("workflows")
+    }
+
     /// `data/library/`（素材库；`docs/plan/20`）。目录**不预建**：第一次「发送到素材库」
     /// 时由落盘那一步建，空目录不是它存在的证据。
     pub fn library_dir(&self) -> PathBuf {
@@ -568,6 +575,8 @@ mod tests {
             ratio: String::new(),
             size: String::new(),
             refs: refs.iter().map(|value| value.to_string()).collect(),
+            run_id: None,
+            step_id: None,
         }
     }
 

@@ -188,6 +188,12 @@ pub struct PromptTask {
     pub ref_inputs: Option<Vec<String>>,
     /// 垫图的**本机文件路径**（真相）。发送前才临时上传成 CDN 地址。
     pub ref_files: Option<Vec<String>>,
+    /// 工作流运行标识（`docs/plan/41`）。**只由 GUI 工作流执行器写入**；
+    /// 手工 / inbox / HTTP 发起的任务为 `None`。唯一消费者是执行器按
+    /// `(run_id, step_id)` 找到自己那一步；不参与 id、不进 `task_input_json`。
+    pub run_id: Option<String>,
+    /// 工作流步骤标识（模板里的 `step_id`）。与 `run_id` 同生同灭。
+    pub step_id: Option<String>,
 }
 
 /// 解析结果（对应 TS `ParsedPrompts`）。
@@ -551,6 +557,9 @@ pub fn parse_prompts(
             ref_inputs,
             // 参考图（本机路径）由启动阶段解析，解析器不碰网络。
             ref_files: None,
+            // 文件解析出来的任务不属于任何工作流运行。
+            run_id: None,
+            step_id: None,
         });
     }
 

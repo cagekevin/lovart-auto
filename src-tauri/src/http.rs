@@ -89,7 +89,18 @@ fn parse_tasks_body(request: &mut Request) -> Result<Vec<TaskInput>, (u16, Strin
     let body = read_body(request)?;
     let parsed: Result<TasksBody, _> = serde_json::from_slice(&body);
     parsed
-        .map(|TasksBody { tasks }| tasks)
+        .map(|TasksBody { tasks }| {
+            // 工作流标签**只由 GUI 写入**（plan 41）：外部前端传了也丢掉，
+            // 否则它会一路落进 `state.jsonl`，成为没人等的孤儿标签。
+            tasks
+                .into_iter()
+                .map(|task| TaskInput {
+                    run_id: None,
+                    step_id: None,
+                    ..task
+                })
+                .collect()
+        })
         .map_err(|error| (400, format!("body 不是合法 JSON：{error}")))
 }
 

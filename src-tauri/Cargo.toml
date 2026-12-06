@@ -36,6 +36,11 @@ tiny_http = "0.12"
 # `protocol-asset` 是**必须的**：出图结果在本地盘上，前端要用 `<img>` 显示它们。
 # 没有这个特性，Tauri 会拒绝 `asset:` 协议 ⇒ 所有缩略图和大图都是白板（且不报错）。
 tauri = { version = "2", features = ["protocol-asset"] }
+# 原生「选择文件」对话框：提示词文件**不限于** `inbox/` —— 用户想导哪份就导哪份。
+# 用官方插件而不是自己调 Win32/rfd：跨平台行为一致（macOS 侧同一个二进制）。
+# ⚠️ 必须在主 `[dependencies]`：放进下面的 windows-only 块会让 macOS 编译不出来
+#    （E0432 unresolved import `tauri_plugin_dialog`）。
+tauri-plugin-dialog = "2"
 # 把已经开着的那个窗口叫到前面（plan 34）。**不是新依赖** ——
 # `windows` 本来就在依赖树里（tauri 的传递依赖），这里只是把它从隐式变显式。
 # 只开两个 feature：找窗口 + 激活/还原。不开整个 Win32。
@@ -44,9 +49,6 @@ windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_UI_WindowsAndMessaging",
 ] }
-# 原生「选择文件」对话框：提示词文件**不限于** `inbox/` —— 用户想导哪份就导哪份。
-# 用官方插件而不是自己调 Win32/rfd：跨平台行为一致（macOS 侧同一个二进制）。
-tauri-plugin-dialog = "2"
 
 [dev-dependencies]
 # 集成测试（`tests/support/mod.rs`）起 mock HTTP 服务器用；运行时不使用。

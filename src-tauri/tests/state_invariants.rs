@@ -47,7 +47,57 @@ fn make_task(id: &str) -> PromptTask {
         line: 1,
         ref_inputs: None,
         ref_files: None,
+        run_id: None,
+        step_id: None,
     }
+}
+
+/// plan 41：工作流标签从 `TaskInput` 一路穿到 `TaskRecord`，两处都不断。
+/// 断了执行器就等不到自己那一步（`(run_id, step_id)` 是唯一等待键）。
+#[test]
+fn 工作流标签从输入穿到记录() {
+    use lovart_client::engine::intake::tasks_from_inputs;
+    use lovart_client::lovart::prompt::PromptDefaults;
+
+    let input = lovart_client::engine::intake::TaskInput {
+        prompt: "画一只猫".to_string(),
+        model: String::new(),
+        ratio: String::new(),
+        size: String::new(),
+        refs: Vec::new(),
+        run_id: Some("run-42".to_string()),
+        step_id: Some("step-7".to_string()),
+    };
+    let tasks = tasks_from_inputs(&[input], &PromptDefaults::default()).expect("校验通过");
+    assert_eq!(tasks[0].run_id.as_deref(), Some("run-42"), "PromptTask 丢了 run_id");
+    assert_eq!(tasks[0].step_id.as_deref(), Some("step-7"), "PromptTask 丢了 step_id");
+
+    let record = new_record(&tasks[0]);
+    assert_eq!(record.run_id.as_deref(), Some("run-42"), "TaskRecord 丢了 run_id");
+    assert_eq!(record.step_id.as_deref(), Some("step-7"), "TaskRecord 丢了 step_id");
+}
+
+/// 普通任务（手工 / inbox / HTTP）两个字段都空 —— 这是「不属于任何工作流运行」的判据。
+#[test]
+fn 普通任务没有工作流标签() {
+    use lovart_client::engine::intake::tasks_from_inputs;
+    use lovart_client::lovart::prompt::PromptDefaults;
+
+    let input = lovart_client::engine::intake::TaskInput {
+        prompt: "画一只狗".to_string(),
+        model: String::new(),
+        ratio: String::new(),
+        size: String::new(),
+        refs: Vec::new(),
+        run_id: None,
+        step_id: None,
+    };
+    let tasks = tasks_from_inputs(&[input], &PromptDefaults::default()).expect("校验通过");
+    assert_eq!(tasks[0].run_id, None);
+    assert_eq!(tasks[0].step_id, None);
+    let record = new_record(&tasks[0]);
+    assert_eq!(record.run_id, None);
+    assert_eq!(record.step_id, None);
 }
 
 fn open_state() -> (StateStore, PathBuf) {

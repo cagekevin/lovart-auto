@@ -69,6 +69,8 @@ impl TaskRecord {
             // 留 `None` ⇒ 参考图解析那一步跳过，直接用 `ref_files`。
             ref_inputs: None,
             ref_files: self.ref_files.clone(),
+            run_id: self.run_id.clone(),
+            step_id: self.step_id.clone(),
         }
     }
 }
@@ -497,6 +499,14 @@ pub struct TaskRecord {
     /// 否则服务端卡住的任务会永久占住本地槽位，把并发拖垮。
     #[serde(default)]
     pub timeout_count: u32,
+    /// 工作流运行标识（`docs/plan/41`）。**只由 GUI 工作流执行器写入**；
+    /// 手工 / inbox / HTTP 任务为 `None`。与 `step_id` **同生同灭**：
+    /// 两个都空 = 普通任务；两个都有值 = 工作流某一步。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+    /// 工作流步骤标识（模板里的 `step_id`）。执行器按 `(run_id, step_id)` 等自己那一步。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_id: Option<String>,
     /// 这次用的**垫图**（参考图）的本机文件路径。空 = 文生图。
     ///
     /// 这是垫图的**唯一真相**：界面显示、重跑复用、发送前上传都读它。
@@ -553,6 +563,9 @@ pub fn new_record(task: &PromptTask) -> TaskRecord {
         error: None,
         attempts: 0,
         timeout_count: 0,
+        // 工作流标签随任务一起带过来（`docs/plan/41`）：丢了这套，执行器等不到自己那一步。
+        run_id: task.run_id.clone(),
+        step_id: task.step_id.clone(),
         // ⚠️ **必须从 task 带过来**：垫图路径是 `resolve_refs_core` 解析好、随 `PromptTask`
         //    传进调度器的；新建记录时丢掉 ⇒ 图生图发出去，界面上、记录里都看不到垫图。
         ref_files: task.ref_files.clone(),

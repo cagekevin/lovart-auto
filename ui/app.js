@@ -5,7 +5,8 @@
  * ① **不重新实现业务规则**：校验走 Rust 的 `parse_prompts`，看板数据走
  *    `build_status_json`，与 CLI 是同一份代码。这里只负责画。
  * ② **轮询而不是事件**：状态文件是唯一真相，每秒重读一次最省事、不会漂移。
- * ③ **绝不自动开跑**：只有用户点了「发布任务」才会提交。
+ * ③ **不自动开跑**：手工攒货只在用户点「发布任务」时提交；工作流在用户点「运行」时
+ *    一次性授权整批（后续步骤自动发，那次点击就是授权）。
  *
  * ── 零内联样式（硬约束）──────────────────────────────────────────────
  * 本文件**不出现任何 `el.style.*`**，也不拼 `style="…"`：
@@ -805,6 +806,47 @@ function renderBoard(data) {
 const canDo = (task, name) => (task.actions || []).includes(name);
 
 /**
+ * 工作流批次组头（plan 42）。
+ *
+ * 只读 `runId`（Rust 已原样投影）；不判状态、不复制卡片。
+ */
+function batchHead(runId, count) {
+  const head = el('div', 'batch-head');
+  head.appendChild(el('span', 'batch-title', '工作流批次'));
+  head.appendChild(el('span', 'batch-meta', `${count} 步`));
+  head.appendChild(el('span', 'batch-id', runId));
+  return head;
+}
+
+/**
+ * 把同一 `runId` 的任务收成一组；没有 `runId` 的任务各自平铺。
+ *
+ * 组的落点 = 该 `runId` 第一次出现的位置，因此不重排没有关系的任务。
+ * 一个 run 的步骤若横跨不同状态段，会在各自段里分别成组（不搬卡片）。
+ *
+ * ⚠️ 普通任务直接放进结果数组（不包对象）：任务中心 2000 条是常态，
+ *    每 3 秒多造 2000 个对象会白白增加 GC 压力（plan 35）。
+ */
+function clusterByRun(tasks) {
+  const items = [];
+  const groups = new Map();
+  for (const task of tasks) {
+    if (!task.runId) {
+      items.push(task);
+      continue;
+    }
+    let group = groups.get(task.runId);
+    if (!group) {
+      group = { runId: task.runId, tasks: [] };
+      groups.set(task.runId, group);
+      items.push(group);
+    }
+    group.tasks.push(task);
+  }
+  return items;
+}
+
+/**
  * 按 id **复用**已有卡片，只重建真正变了的那几张（plan 35）。
  *
  * ── 为什么必须这样 ────────────────────────────────────────────────────
@@ -827,7 +869,8 @@ const canDo = (task, name) => (task.actions || []).includes(name);
 function reconcileCards(list, tasks, cache) {
   const next = new Map();
   const frag = document.createDocumentFragment();
-  for (const task of tasks) {
+
+  const appendCard = (task) => {
     const sig = cardSignature(task);
     const hit = cache.get(task.id);
     // ⚠️ **不能用 `node.isConnected` 判断可复用**：节点被 appendChild 到 Fragment
@@ -842,6 +885,19 @@ function reconcileCards(list, tasks, cache) {
       next.set(task.id, { node, sig });
       frag.appendChild(node);
     }
+  };
+
+  if (tasks.some((task) => task.runId)) {
+    for (const item of clusterByRun(tasks)) {
+      if (item.tasks) {
+        frag.appendChild(batchHead(item.runId, item.tasks.length));
+        item.tasks.forEach(appendCard);
+      } else {
+        appendCard(item);
+      }
+    }
+  } else {
+    tasks.forEach(appendCard);
   }
   // 先清空再落位：此时旧节点都已被搬进 frag（或已被丢弃），list 里剩下的
   // 只有「这一轮不再出现的任务」的卡片。
@@ -1251,6 +1307,8 @@ function closeMenu() {
   if (!openMenu) return;
   openMenu.remove();
   openMenu = null;
+  // 临时锚点（拉线弹菜单用的零尺寸定位点）随菜单一起清，点空白关也不留 DOM。
+  if (openAnchor && openAnchor.classList.contains('menu-anchor')) openAnchor.remove();
   // 只回写**本来就有**这个属性的按钮：想给纯图标按钮加 `aria-expanded` 的地方自己声明
   if (openAnchor && openAnchor.hasAttribute('aria-expanded')) {
     openAnchor.setAttribute('aria-expanded', 'false');
@@ -1324,6 +1382,18 @@ function showMenu(menu, anchor, align = 'right') {
   // 纯图标按钮（卡片 / 板级 ⋯）不是展开式控件，硬塞一个 true/false 是假信息。
   if (anchor.hasAttribute('aria-expanded')) anchor.setAttribute('aria-expanded', 'true');
   return menu;
+}
+
+/**
+ * 在**视口坐标**处弹菜单（右键 / 拉线落空白）：零尺寸 `.menu-anchor` 当锚点，
+ * 定位仍走 `showMenu` / `placeMenu` 唯一实现；`closeMenu` 里早就有它的清理分支。
+ */
+function showMenuAt(menu, x, y) {
+  const anchor = el('div', 'menu-anchor');
+  anchor.style.left = `${x}px`;
+  anchor.style.top = `${y}px`;
+  document.body.appendChild(anchor);
+  return showMenu(menu, anchor, 'left');
 }
 
 function moreButton(task, file) {
@@ -2023,13 +2093,35 @@ let presetEditor = null;
 let presetRefSeq = 0;
 
 /** `Presets` 的失败原因 → 一句话（唯一措辞出处）。 */
-function presetMessage(result) {
-  switch (result.reason) {
-    case 'empty': return '内容不能为空';
-    case 'missing': return '这条预设已经不在存储里了';
-    case 'storage': return `预设读写失败：${result.detail || result.error || ''}`;
-    default: return '预设操作失败';
-  }
+/**
+ * 后端 `reason` → 用户话 —— **唯一翻译入口**（预设 / 素材库 / 工作流共用，ADR-0001）。
+ * 三张表只存字，不含逻辑；`storage` 必带 `detail`（后端 `*_err` 与 Tauri 包装都会给），
+ * 缺了就是 bug —— 不写 `|| ''` 兜底（ADR-0003）。
+ */
+const REASON_TEXT = {
+  presets: {
+    empty: '内容不能为空',
+    missing: '这条预设已经不在存储里了',
+    storage: '预设读写失败',
+    fallback: '预设操作失败',
+  },
+  library: {
+    missing: '这张图已经不在了（可能刚被删掉）',
+    storage: '素材库读写失败',
+    fallback: '素材库操作失败',
+  },
+  workflows: {
+    storage: '工作流文件读不了或格式不对（草稿未动）',
+    missing: '这条工作流已不存在',
+    empty: '工作流名称不能为空',
+    fallback: '工作流操作失败',
+  },
+};
+
+function reasonMessage(result, domain) {
+  const texts = REASON_TEXT[domain];
+  if (result && result.reason === 'storage') return `${texts.storage}：${result.detail}`;
+  return texts[(result && result.reason) || ''] || texts.fallback;
 }
 
 function renderPresetRefs() {
@@ -2068,7 +2160,7 @@ async function renderPresetList() {
   if (token !== presetListToken) return; // 已有更新的渲染在飞，丢弃这次结果
   const box = $('presetList');
   clear(box);
-  if (!stored.ok) { notice(presetMessage(stored)); return; }
+  if (!stored.ok) { notice(reasonMessage(stored, 'presets')); return; }
   if (!stored.presets.length) { box.appendChild(el('div', 'preset-empty', '还没有预设')); return; }
 
   // 一次解析全部卡片的垫图（plan 26 §3.3）：N 张卡只发一次命令。
@@ -2166,7 +2258,7 @@ async function saveComposerAsPreset() {
   let images = [];
   if (input.refs.length) {
     const imported = await window.Presets.importImages(input.refs);
-    if (!imported.ok) { notice(presetMessage(imported)); return; }
+    if (!imported.ok) { notice(reasonMessage(imported, 'presets')); return; }
     images = imported.images;
   }
 
@@ -2175,23 +2267,23 @@ async function saveComposerAsPreset() {
   const name = window.Presets.displayName({ text: input.prompt }) || '未命名';
 
   const created = await window.Presets.create(name, input.prompt, images);
-  if (!created.ok) { notice(presetMessage(created)); return; }
+  if (!created.ok) { notice(reasonMessage(created, 'presets')); return; }
   notice(`已存为预设「${name}」`);
 }
 
 /** 取用：重读 → 解析图 → 复用 applyDraft（有图才传 refs）。 */
 async function applyPreset(preset) {
   const fresh = await window.Presets.list();
-  if (!fresh.ok) { notice(presetMessage(fresh)); return; }
+  if (!fresh.ok) { notice(reasonMessage(fresh, 'presets')); return; }
   const latest = fresh.presets.find((item) => item.id === preset.id);
-  if (!latest) { notice(presetMessage({ reason: 'missing' })); return; }
+  if (!latest) { notice(reasonMessage({ reason: 'missing' }, 'presets')); return; }
 
   let paths = [];
   // 不写 `latest.images || []`：Rust 侧 `#[serde(default)]` 保证该字段一定在（契约），
   // 兜底只会把"清单被外部改坏"说成"没有垫图"，悄悄丢掉用户数据（ADR-0003）。
   if (latest.images.length) {
     const resolved = await window.Presets.resolveImages(latest.images.map((i) => i.file));
-    if (!resolved.ok) { notice(presetMessage(resolved)); return; }
+    if (!resolved.ok) { notice(reasonMessage(resolved, 'presets')); return; }
     // ⚠️ 后端只拼路径、不判存在 ⇒ 文件被删了这里照样传，缩略图显示破图，用户自己处理。
     paths = resolved.images.map((i) => i.path);
   }
@@ -2251,14 +2343,14 @@ async function savePresetForm() {
   const result = editingId
     ? await window.Presets.update(editingId, name, text, files)
     : await window.Presets.create(name, text, files);
-  if (!result.ok) { notice(presetMessage(result)); return; }
+  if (!result.ok) { notice(reasonMessage(result, 'presets')); return; }
   notice(editingId ? '已更新' : '已保存');
   await closePresetEditor();
 }
 
 async function removePreset(preset) {
   const result = await window.Presets.remove(preset.id);
-  if (!result.ok) { notice(presetMessage(result)); return; }
+  if (!result.ok) { notice(reasonMessage(result, 'presets')); return; }
   await renderPresetList();
 }
 
@@ -2300,7 +2392,7 @@ async function addPresetImages(sources) {
   const inputs = await toImageInputs(sources);
   if (!inputs.length) return;
   const result = await window.Presets.importImages(inputs);
-  if (!result.ok) { notice(presetMessage(result)); return; }
+  if (!result.ok) { notice(reasonMessage(result, 'presets')); return; }
   for (const img of result.images) {
     presetEditor.images.push({
       id: `ref-${++presetRefSeq}`,
@@ -2322,6 +2414,22 @@ async function openPresets() {
   $('btnPresetNew').focus();
 }
 
+/** 三个弹窗的标题栏统一由 `ui/modalShell.js` 生成，不再各写一份 HTML。 */
+function mountModalShells() {
+  window.ModalShell.mountHead({
+    dialogId: 'presetDialog', titleId: 'presetsTitle', title: '提示词预设',
+    addId: 'btnPresetNew', addTitle: '新建预设', closeId: 'btnPresetClose', svgIcon,
+  });
+  window.ModalShell.mountHead({
+    dialogId: 'libraryDialog', titleId: 'libraryTitle', title: '素材库',
+    addId: 'btnLibraryAdd', addTitle: '添加到素材库', closeId: 'btnLibraryClose', svgIcon,
+  });
+  window.ModalShell.mountHead({
+    dialogId: 'workflowDialog', titleId: 'workflowsTitle', title: '工作流',
+    addId: 'btnWorkflowNew', addTitle: '新建工作流', closeId: 'btnWorkflowClose', svgIcon,
+  });
+}
+
 // ── 素材库（界面侧）──────────────────────────────────────────────────
 /**
  * 库 = 后端 `data/library/` **目录本身**（不建索引）：这里只做「列 → 画格 → 点图走 pushRef」。
@@ -2330,15 +2438,6 @@ async function openPresets() {
  * 「添加到素材库」有**两个触发点、一条路径**（ADR-0005：实现线唯一，不限制按钮个数）：
  * viewer 底部（看本机图时顺手存）· 弹窗「＋」（主动加图）—— 都调 `sendToLibrary(source)`。
  */
-function libraryMessage(result) {
-  switch (result.reason) {
-    case 'missing': return '这张图已经不在了（可能刚被删掉）';
-    // ⚠️ 不写 `result.detail || ''`：后端的 `library_err` 与 `library.js` 的 catch
-    //    都必带 `detail` ⇒ 补默认只会把"少字段"这种 bug 说成一句空话（ADR-0003）。
-    case 'storage': return `素材库读写失败：${result.detail}`;
-    default: return '素材库操作失败';
-  }
-}
 
 async function openLibrary() {
   closeMenu();
@@ -2361,7 +2460,7 @@ async function renderLibrary() {
   const box = $('libraryGrid');
   clear(box);
   // 读不到 ≠ 没有：不画空网格（那会把"读不了"说成"库是空的"）。
-  if (!listed.ok) { box.appendChild(el('div', 'empty', libraryMessage(listed))); return; }
+  if (!listed.ok) { box.appendChild(el('div', 'empty', reasonMessage(listed, 'library'))); return; }
   if (!listed.images.length) {
     box.appendChild(el('div', 'empty', '素材库还是空的：看大图时点「添加到素材库」'));
     return;
@@ -2407,14 +2506,14 @@ async function removeLibraryImage(image, button) {
   const result = await window.Library.remove(image.name);
   if (!result.ok) {
     button.disabled = false;
-    notice(libraryMessage(result));
+    notice(reasonMessage(result, 'library'));
     return;
   }
   await renderLibrary(); // 面板不关：还能继续删/加
 }
 
 /**
- * 发送的**唯一实现**：只管"发 + 失败怎么说"（`libraryMessage` 是唯一措辞处）。
+ * 发送的**唯一实现**：只管"发 + 失败怎么说"（`reasonMessage(_, 'library')` 是唯一措辞处）。
  *
  * 成功**不播报**、只回文件名 —— 播报归调用点：单张（viewer）说名字，
  * 批量（弹窗「＋」）说汇总，否则一次选 5 张会刷 5 条提示。
@@ -2422,7 +2521,7 @@ async function removeLibraryImage(image, button) {
  */
 async function sendToLibrary(source) {
   const result = await window.Library.send(source);
-  if (!result.ok) { notice(libraryMessage(result)); return null; }
+  if (!result.ok) { notice(reasonMessage(result, 'library')); return null; }
   return result.name;
 }
 
@@ -2512,6 +2611,8 @@ function admitFiles(files) {
  *
  * ⚠️ 只有粘贴走这里：拖放不走网页层（见 `routeDroppedPaths` 的说明）。
  *    两条通道不合并 —— 事件源不同、给的形态也不同（`File` vs 本机路径）。
+ * ⚠️ 弹窗分支顺序：工作流**编辑态** → 素材库 → 预设 → 编辑区垫图。
+ *    工作流只在打开编辑器时接图（列表态不接）；拖放同理（见 `routeDroppedPaths`）。
  * ⚠️ 不判 `presetEditor`：预设图片条只存在于编辑态，`addPresetImages` 自己就
  *    `if (!presetEditor || !sources.length) return;` ⇒ 列表态粘贴自然无反应
  *    （用户裁定：不自动进编辑态、不提示）。同一判据只留一处（ADR-0003）。
@@ -2520,6 +2621,10 @@ async function routePastedFiles(files) {
   const admitted = admitFiles(files);
   if (!admitted.length) return;
   const sources = admitted.map((file) => ({ kind: 'data', value: file }));
+  if (!$('maskWorkflows').hidden && !$('workflowFormView').hidden) {
+    await workflowEditorApi.handleExternalSources(sources, null);
+    return;
+  }
   if (!$('maskLibrary').hidden) {
     await addLibraryImages(sources);
     return;
@@ -2679,7 +2784,7 @@ function renderRefs() {
       // ⚠️ 按 **id** 删，不是按下标：提示词里可能已经有指向它的芯片。
       const at = draft.refs.findIndex((item) => item.id === id);
       if (at >= 0) draft.refs.splice(at, 1);
-      removeChipsById(id);
+      if (window.PromptChips.removeChipsById($('promptInput'), id)) syncComposerState();
       renderRefs();
       renderMentions();
     },
@@ -2942,92 +3047,20 @@ function pickMention(item) {
       selection.addRange(del);
     }
   }
-  insertChipAtCursor(item);
+  window.PromptChips.insertChipAtCursor($('promptInput'), {
+    id: item.id,
+    label: item.label,
+    thumbUrl: refSrc(item.url),
+  });
   closeMentions();
   syncComposerState();
 }
 
 /** 把芯片插到**当前光标处**（光标不在编辑器里就插到末尾）。 */
-function insertChipAtCursor(item) {
-  const input = $('promptInput');
-  const selection = window.getSelection();
-  let range = selection && selection.rangeCount ? selection.getRangeAt(0) : null;
-  if (!range || !input.contains(range.startContainer)) {
-    range = document.createRange();
-    range.selectNodeContents(input);
-    range.collapse(false);
-    if (selection) {
-      selection.removeAllRanges();
-      selection.addRange(range);
-    }
-  }
-  const chip = window.PromptChips.buildChipEl(item.id, item.label, refSrc(item.url));
-  range.insertNode(chip);
-  // 芯片前补光标落点（行首芯片否则点不进去），芯片后把光标挪过去
-  window.PromptChips.ensureCaretSlotBeforeChip(chip);
-  range.setStartAfter(chip);
-  range.collapse(true);
-  if (selection) {
-    selection.removeAllRanges();
-    selection.addRange(range);
-  }
-  input.focus();
-}
-
-/** `Backspace`/`Delete` 贴着芯片 ⇒ 删**整个芯片**（返回是否删了）。 */
-function deleteChipNearCursor() {
-  const chips = window.PromptChips;
-  const selection = window.getSelection();
-  if (!selection || selection.rangeCount === 0) return false;
-  const range = selection.getRangeAt(0);
-  if (!range.collapsed) return false;
-  const node = range.startContainer;
-  const offset = range.startOffset;
-  if (node.nodeType === Node.TEXT_NODE && offset === 0) {
-    const previous = node.previousSibling;
-    if (previous && chips.isChipEl(previous)) {
-      previous.remove();
-      return true;
-    }
-  }
-  if (
-    node.nodeType === Node.ELEMENT_NODE &&
-    offset > 0 &&
-    chips.isChipEl(node.childNodes[offset - 1])
-  ) {
-    node.childNodes[offset - 1].remove();
-    return true;
-  }
-  if (
-    node.nodeType === Node.TEXT_NODE &&
-    offset === (node.textContent || '').length &&
-    chips.isChipEl(node.nextSibling)
-  ) {
-    node.nextSibling.remove();
-    return true;
-  }
-  return false;
-}
-
 /**
- * 垫图被移除 ⇒ 富文本里引用它的芯片**一并删掉**。
- *
- * 不删的话，富文本里会残留一个指向已删垫图的芯片（缩略图还在、其实已经没了），
- * 发出去时被 `resolvePromptChips` 判成"找不到素材"而**静默消失** —— 用户以为垫了图。
+ * 垫图的芯片插入 / 删除 / 清理都在 `ui/promptChips.js`（与工作流 prompt 共用同一份）。
+ * 这里只留调用点：芯片格式与光标语义不许有两套实现（ADR-0001）。
  */
-function removeChipsById(id) {
-  const input = $('promptInput');
-  if (!input) return;
-  let changed = false;
-  for (const chip of Array.from(input.querySelectorAll(`[data-ref-id="${id}"]`))) {
-    chip.remove();
-    changed = true;
-  }
-  if (changed) {
-    window.PromptChips.normalizeChipSlots(input);
-    syncComposerState();
-  }
-}
 
 /** AI 对话插件的实例与"面板现在开着吗"（拖放要按它分流）。 */
 let assistant = null;
@@ -3193,6 +3226,13 @@ async function routeDroppedPaths(paths, position, dpr) {
   if (rejected.length) notice(`一次最多 ${MAX_PASTE_IMAGES} 张图片，超出的已忽略`);
   if (!admitted.length) return;
   const hit = maskAtPoint(position, dpr);
+  if (hit === 'maskWorkflows') {
+    await workflowEditorApi.handleExternalSources(
+      admitted.map((path) => ({ kind: 'path', value: path })),
+      pointerCss(position, dpr),
+    );
+    return;
+  }
   if (hit === 'maskLibrary') {
     // 素材库：逐张落盘，**全部 await** 完再重扫目录 —— 先渲染会扫到还没写完的目录。
     for (const path of admitted) {
@@ -3223,17 +3263,48 @@ function maskAtPoint(position, dpr) {
     console.warn('[drag] 上游没给 position，无法判断落点：按旧行为进编辑区');
     return null;
   }
-  const scale = Number.isFinite(dpr) && dpr > 0 ? dpr : window.devicePixelRatio || 1;
-  const x = position.x / scale;
-  const y = position.y / scale;
-  // 顺序 = 叠放顺序：预设与素材库互斥（点遮罩空白即关），不会同时可见。
-  for (const id of ['maskPresets', 'maskLibrary']) {
+  const point = pointerCss(position, dpr);
+  // 顺序 = 叠放顺序：三个弹窗互斥（点遮罩空白即关），不会同时可见。
+  for (const id of ['maskPresets', 'maskLibrary', 'maskWorkflows']) {
     const node = $(id);
     if (!node || node.hidden) continue;
     const rect = node.getBoundingClientRect();
-    if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) return id;
+    if (point.x >= rect.left && point.x <= rect.right && point.y >= rect.top && point.y <= rect.bottom) return id;
   }
   return null;
+}
+
+/** Tauri 给的是物理像素，DOM 量的是 CSS 像素 —— 换算只此一处。 */
+function pointerCss(position, dpr) {
+  const scale = Number.isFinite(dpr) && dpr > 0 ? dpr : window.devicePixelRatio || 1;
+  return { x: position.x / scale, y: position.y / scale };
+}
+
+/**
+ * 富文本提示词的粘贴 —— 唯一实现（编辑区 `#promptInput` 与工作流抽屉 prompt 共用）。
+ * 富文本粘贴会把 `<span style=…>` 带进编辑器 ⇒ 一律 preventDefault；
+ * 图片交给 `onImages`（两条通道各自决定落到哪），纯文本自己插。
+ */
+function wirePromptPaste(root, handlers) {
+  root.addEventListener('paste', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const files = window.ImageIntake.readPastedFiles(event);
+    if (files.length) {
+      handlers.onImages(files);
+      return;
+    }
+    const text = event.clipboardData.getData('text/plain');
+    const selection = window.getSelection();
+    if (!selection || selection.rangeCount === 0) return;
+    const range = selection.getRangeAt(0);
+    range.deleteContents();
+    range.insertNode(document.createTextNode(text));
+    range.collapse(false);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    if (handlers.onChange) handlers.onChange();
+  });
 }
 
 /** 拖进窗口 = 进垫图 / 弹窗（不用瞄准某个小方框）。 */
@@ -3309,52 +3380,24 @@ function syncSelectButtons() {
   for (const anchor of document.querySelectorAll(SELECT_BTN_SELECTOR)) syncSelectButton(anchor);
 }
 
-/** 按 `<select>` 的选项画菜单。点一项 = 改值 + 派发 `change`（写回仍走那三个监听）。 */
+/** 按 `<select>` 的选项画菜单（实现唯一：`ui/paramSelect.js`）。 */
 function buildSelectMenu(selectId, anchor) {
-  const select = $(selectId);
-  const menu = el('div', 'menu');
-  menu.setAttribute('role', 'listbox');
-  for (const option of Array.from(select.options)) {
-    const item = el('button', 'menu-item', option.textContent);
-    item.type = 'button';
-    item.setAttribute('role', 'option');
-    item.setAttribute('aria-selected', String(option.value === select.value));
-    item.addEventListener('click', () => {
-      closeMenu();
-      // 值没变就不派发：否则"点一下当前值"也会触发一次写设置
-      if (option.value !== select.value) {
-        select.value = option.value;
-        select.dispatchEvent(new Event('change', { bubbles: true }));
-      }
-      syncSelectButton(anchor);
-      // 焦点还给按钮：菜单已被移除，不还的话焦点掉到 body，键盘用户直接"失联"
-      anchor.focus();
-    });
-    menu.appendChild(item);
-  }
-  return menu;
+  return window.ParamSelect.buildMenu($(selectId), (value, select) => {
+    closeMenu();
+    // 值没变就不派发：否则"点一下当前值"也会触发一次写设置
+    if (value !== select.value) {
+      select.value = value;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    syncSelectButton(anchor);
+    // 焦点还给按钮：菜单已被移除，不还的话焦点掉到 body，键盘用户直接"失联"
+    anchor.focus();
+  });
 }
 
-/** 菜单内键盘：↑↓ 换焦点、Esc 收起。回车/空格是 `<button>` 自带的点击，不用管。 */
+/** 菜单内键盘：↑↓ 换焦点、Esc 收起（实现唯一：`ui/paramSelect.js`）。 */
 function onSelectMenuKeydown(event, anchor) {
-  if (!openMenu) return;
-  if (event.key === 'Escape') {
-    event.preventDefault();
-    closeMenu();
-    anchor.focus();
-    return;
-  }
-  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-  const items = Array.from(openMenu.querySelectorAll('[role="option"]'));
-  if (!items.length) return;
-  event.preventDefault();
-  const index = items.indexOf(document.activeElement);
-  const step = event.key === 'ArrowDown' ? 1 : -1;
-  // `index === -1`（焦点不在项上）时从两端进：向下从第一项，向上从最后一项
-  const next = index < 0
-    ? (step > 0 ? 0 : items.length - 1)
-    : (index + step + items.length) % items.length;
-  items[next].focus();
+  window.ParamSelect.menuKeydown(event, anchor, { menu: openMenu, close: closeMenu });
 }
 
 function openSelectMenu(selectId, anchor) {
@@ -3414,15 +3457,8 @@ function ensureOption(values, value) {
  * 否则用户看到的是「设置丢了」，而发出去的是空参数（解析器会直接报错）。
  */
 function renderParamSelect(id, values, current) {
-  const box = $(id);
-  clear(box);
-  for (const value of values) {
-    const option = el('option', '', value);
-    option.value = value;
-    box.appendChild(option);
-  }
-  box.value = values.includes(current) ? current : values[0];
-  return box.value;
+  // 唯一实现搬去 `ui/paramSelect.js`：编辑区与工作流节点属性共用同一份。
+  return window.ParamSelect.fillSelect($(id), values, current);
 }
 
 /** 模型表里有没有这个别名（改过名 / 下架的历史任务要据此提示，而不是静默塞进去）。 */
@@ -4094,6 +4130,171 @@ async function saveSettings() {
   notice('设置已保存');
 }
 
+// ── 工作流（plan 41）──────────────────────────────────────────────────
+/**
+ * 两态：列表（卡片 = 打开；复制 / 删除）→ 编辑（画布 + 底栏）。
+ * 形状与落盘在 Rust `lovart::workflow`；命令与 Definition 变换在 `ui/workflows.js`；
+ * 画布在 `ui/workflowCanvas.js`；控制器在 `ui/workflowEditor.js` —— 本段只做列表与开关。
+ */
+const WORKFLOW_TEXT = {
+  shape: {
+    'bad-version': '工作流定义版本不对（只认 version:1）',
+    'bad-shape': '工作流定义不完整',
+    'bad-id': '节点 id 不合法（不能含 : 或 }）',
+    'dup-id': '节点 id 重复',
+    'bad-type': '未知节点类型',
+    'extra-field': '节点带了不该有的字段',
+    'bad-edge': '连线不成立（只能连到图片生成节点、不能自连）',
+    'dup-edge': '这两个节点已经连过了',
+    'dangling-edge': '连线指向不存在的节点',
+    cycle: '连线成环了',
+    'no-generate': '至少要有一个图片生成节点',
+    emptyName: '请填写工作流名称',
+    fallback: '工作流定义不合法',
+  },
+  runTimeout: '等待超时',
+  runSummary: (success, fail, skip) => (fail === 0 && skip === 0
+    ? `工作流结束：${success} 步全部成功`
+    : `工作流结束：成功 ${success} 步 · 失败 ${fail} 步 · 跳过 ${skip} 步`),
+  runFailedDetail: '失败：',
+  runSkippedDetail: '跳过：',
+  publishFailed: '提交失败',
+  noArtifact: '已完成但没有产物',
+  needsConfirm: '等待人工确认超时',
+  needsConfirmNote: ' 步在等人工确认：即使之后确认，本次也不会续下游，需要重新运行',
+  skippedUpstream: '上游未成功',
+  skippedMaterial: '素材缺失',
+  skippedEmptyPrompt: '提示词为空',
+  skippedUnstarted: '未执行',
+  importFailed: '导入图片失败：',
+  noEditorRefs: '编辑区里没有可导入的垫图（http 图片不导入）',
+};
+
+let workflowEditorApi = null;
+let workflowListToken = 0;
+
+function workflowDeps() {
+  return {
+    dom: { el, clear, svgIcon },
+    imageSrc: toFileUrl,
+    defaults: () => ({ model: draft.model, ratio: draft.ratio, size: draft.size }),
+    paramOptions: () => ({ models, ratios: RATIOS, sizes: SIZES }),
+    editorRefs: () => draft.refs,
+    notice,
+    openViewer: (path) => openViewer(path),
+    askConfirm,
+    board: () => lastBoardData,
+    text: WORKFLOW_TEXT,
+    reason: (result) => reasonMessage(result, 'workflows'),
+    showMenuAt,
+    menuItem,
+    openMenu: showMenu,
+    closeMenu,
+    wirePromptPaste,
+    onSaved: () => renderWorkflowList(),
+    onCancel: () => backToWorkflowList(),
+  };
+}
+
+async function openWorkflows() {
+  closeMenu();
+  closeMentions();
+  openMask('maskWorkflows');
+  show($('workflowListView'), true);
+  show($('workflowFormView'), false);
+  $('maskWorkflows').focus();
+  await renderWorkflowList();
+}
+
+async function renderWorkflowList() {
+  const token = ++workflowListToken;
+  const box = $('workflowList');
+  const stored = await window.Workflows.list();
+  if (token !== workflowListToken) return;
+  clear(box);
+  if (!stored.ok) {
+    notice(reasonMessage(stored, 'workflows'));
+    return;
+  }
+  if (!stored.workflows.length) {
+    box.appendChild(el('div', 'workflow-empty', '还没有工作流：点右上角「＋」新建'));
+    return;
+  }
+  for (const workflow of stored.workflows) {
+    const card = el('article', 'workflow-card');
+    card.title = '打开这条工作流';
+    const top = el('div', 'card-top');
+    top.appendChild(el('span', 'card-name', window.Workflows.displayName(workflow)));
+    const copy = iconButton('i-copy', '复制', (event) => {
+      event.stopPropagation();
+      copyWorkflow(workflow);
+    });
+    const del = iconButton('i-trash', '删除', (event) => {
+      event.stopPropagation();
+      removeWorkflow(workflow);
+    });
+    top.appendChild(copy);
+    top.appendChild(del);
+    card.appendChild(top);
+    const nodes = (workflow.definition && workflow.definition.nodes) || [];
+    card.appendChild(el('p', 'card-text', `${nodes.length} 个节点`));
+    card.addEventListener('click', () => openWorkflowEditor(workflow));
+    box.appendChild(card);
+  }
+}
+
+function openWorkflowEditor(workflow) {
+  closeMenu();
+  show($('workflowListView'), false);
+  show($('workflowFormView'), true);
+  workflowEditorApi.open(workflow);
+}
+
+async function copyWorkflow(workflow) {
+  const definition = structuredClone(workflow.definition || {});
+  const result = await window.Workflows.create(
+    `${window.Workflows.displayName(workflow)} 副本`,
+    definition,
+  );
+  if (!result.ok) {
+    notice(reasonMessage(result, 'workflows'));
+    return;
+  }
+  await renderWorkflowList();
+}
+
+async function removeWorkflow(workflow) {
+  const ok = await askConfirm('删除工作流？', `「${window.Workflows.displayName(workflow)}」会被删除，不可撤销。`);
+  if (!ok) return;
+  const result = await window.Workflows.remove(workflow.id);
+  if (!result.ok) {
+    notice(reasonMessage(result, 'workflows'));
+    return;
+  }
+  await renderWorkflowList();
+}
+
+/** 回列表态：唯一入口（编辑器的「取消」也走它）。 */
+async function backToWorkflowList() {
+  if (workflowEditorApi && workflowEditorApi.isDirty()) {
+    const ok = await askConfirm('放弃未保存的修改？', '关闭后这次的改动不会保存。');
+    if (!ok) return;
+  }
+  if (workflowEditorApi) workflowEditorApi.close();
+  show($('workflowFormView'), false);
+  show($('workflowListView'), true);
+  await renderWorkflowList();
+}
+
+async function closeWorkflows() {
+  if (workflowEditorApi && !$('workflowFormView').hidden && workflowEditorApi.isDirty()) {
+    const ok = await askConfirm('放弃未保存的修改？', '关闭后这次的改动不会保存。');
+    if (!ok) return;
+  }
+  if (workflowEditorApi) workflowEditorApi.close();
+  closeMask('maskWorkflows');
+}
+
 // ── 启动 ─────────────────────────────────────────────────────────────
 
 async function loadModels() {
@@ -4127,6 +4328,24 @@ window.addEventListener('DOMContentLoaded', async () => {
     await bootAssistantWindow();
     return;
   }
+
+  // 三个弹窗共用一个标题栏实现（预设 / 素材库 / 工作流），必须在按钮绑定之前。
+  mountModalShells();
+
+  // 工作流：控制器挂一次；列表 / 新建 / 关闭 / 遮罩 / 粘贴各一个入口。
+  workflowEditorApi = window.WorkflowEditor.mount({ deps: workflowDeps() });
+  $('btnWorkflows').addEventListener('click', openWorkflows);
+  $('btnWorkflowNew').addEventListener('click', () => openWorkflowEditor(null));
+  $('btnWorkflowClose').addEventListener('click', closeWorkflows);
+  $('maskWorkflows').addEventListener('click', (event) => {
+    if (event.target === $('maskWorkflows')) closeWorkflows();
+  });
+  window.ImageIntake.installPaste({ zone: $('maskWorkflows'), accept: routePastedFiles });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || $('maskWorkflows').hidden) return;
+    if (!$('workflowFormView').hidden) return; // 编辑态里 Esc = 清选中（编辑器处理）
+    closeWorkflows();
+  });
 
   // 设置先读：三个参数的初值都来自它（兜底参数的唯一来源在后端）。
   const settings = await loadSettings();
@@ -4204,7 +4423,7 @@ window.addEventListener('DOMContentLoaded', async () => {
       return;
     }
     if (event.key === 'Backspace' || event.key === 'Delete') {
-      if (deleteChipNearCursor()) {
+      if (window.PromptChips.deleteChipNearCursor()) {
         event.preventDefault();
         window.PromptChips.normalizeChipSlots(promptInput);
         syncComposerState();
@@ -4218,32 +4437,14 @@ window.addEventListener('DOMContentLoaded', async () => {
       addToQueue();
     }
   });
-  promptInput.addEventListener('paste', (event) => {
-    // 富文本粘贴会把 `<span style=…>` 之类的东西带进编辑器 ⇒ 一律 preventDefault，
-    // 图片与纯文本由我们自己插。
-    event.preventDefault();
-    event.stopPropagation();
-
-    // 截图直接粘成垫图：`clipboardData.items` 才看得到图片，`getData('text/plain')` 看不到。
-    // ⚠️ 粘贴走 `routePastedFiles`（内部过 `admitFiles` 裁剪）；
-    //    「＋」按钮的 picker 直接调落点函数、**不设数量上限**（既有行为，本轮不改）。
-    const files = window.ImageIntake.readPastedFiles(event);
-    if (files.length) {
-      void routePastedFiles(files);
-      return;
-    }
-
-    const text = event.clipboardData.getData('text/plain');
-    const selection = window.getSelection();
-    if (!selection || selection.rangeCount === 0) return;
-    const range = selection.getRangeAt(0);
-    range.deleteContents();
-    range.insertNode(document.createTextNode(text));
-    range.collapse(false);
-    selection.removeAllRanges();
-    selection.addRange(range);
-    syncComposerState();
-    detectMention();
+  // 富文本粘贴（图片交给路由、纯文本自己插）—— 唯一实现在 `wirePromptPaste`，
+  // 工作流 prompt 用同一份；这里只给回调。
+  wirePromptPaste(promptInput, {
+    onImages: (files) => routePastedFiles(files),
+    onChange: () => {
+      syncComposerState();
+      detectMention();
+    },
   });
   promptInput.addEventListener('compositionstart', () => {
     composing = true;

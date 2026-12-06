@@ -12,3 +12,4 @@ pub mod preset;
 pub mod project;
 pub mod prompt;
 pub mod task;
+pub mod workflow;

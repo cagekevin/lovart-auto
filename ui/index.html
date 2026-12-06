@@ -28,6 +28,17 @@
     <circle cx="8.6" cy="10" r="1.6" />
     <path d="M4.2 17.2l5-4.8 3.9 3.9 2.7-2.7 4 4" />
   </symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24">
+    <path d="M9 14 4 9l5-5" />
+    <path d="M4 9h11a5 5 0 0 1 0 10h-3" />
+  </symbol>
+  <symbol id="i-redo" viewBox="0 0 24 24">
+    <path d="m15 14 5-5-5-5" />
+    <path d="M20 9H9a5 5 0 0 0 0 10h3" />
+  </symbol>
+  <symbol id="i-text" viewBox="0 0 24 24">
+    <path d="M5 6h14M12 6v13M9 19h6" />
+  </symbol>
   <symbol id="i-chev" viewBox="0 0 12 12">
     <path d="M4.5 2.5L8 6l-3.5 3.5" />
   </symbol>
@@ -224,6 +235,10 @@
                不是下拉，所以 `aria-haspopup` 是 `dialog`，也没有 `aria-expanded`。 -->
           <button class="select-btn" id="btnPresets" aria-haspopup="dialog"
             title="提示词预设">预设</button>
+          <!-- 工作流：模板列表 / 画布编辑器 / 一键运行（plan 41）。
+               和预设同一形态（列表态 + 编辑态），编辑态是画布 + 底栏（无左栏/右栏）。 -->
+          <button class="select-btn" id="btnWorkflows" aria-haspopup="dialog"
+            title="工作流（存一条链，换素材一键重跑）">工作流</button>
           <!-- 素材库：库 = `data/library/` 目录本身（不建索引）⇒ 打开即重扫目录，
                文件管理器里加/删的图下次打开就出现/消失。不常用 ⇒ 弹窗，不是侧栏。 -->
           <button class="select-btn" id="btnLibrary" aria-haspopup="dialog"
@@ -337,14 +352,8 @@
      ⚠️ 面板**不读**编辑区（`#promptInput`）：存/改的名字与文本一律来自这里的
     `#presetName` / `#presetText`。 -->
 <div class="mask" id="maskPresets" tabindex="-1" hidden>
-  <div class="dialog dialog-mid" role="dialog" aria-modal="true" aria-labelledby="presetsTitle">
-    <div class="dialog-head">
-      <h2 class="dialog-title" id="presetsTitle">提示词预设</h2>
-      <!-- 新建入口从底部移到标题栏（plan 26）：id 不变 ⇒ app.js 接线不动。
-           加号与叉同款 SVG、紧挨着（`.dialog-add, .dialog-close` 一条规则） -->
-      <button class="dialog-add" id="btnPresetNew" type="button" title="新建预设" aria-label="新建预设"><svg><use href="#i-plus"/></svg></button>
-      <button class="dialog-close" id="btnPresetClose" type="button" title="关闭（Esc）" aria-label="关闭"><svg><use href="#i-close"/></svg></button>
-    </div>
+  <div class="dialog dialog-mid" id="presetDialog" role="dialog" aria-modal="true" aria-labelledby="presetsTitle">
+    <!-- 标题栏由 `ui/modalShell.js` 统一生成（标题 + 加号 + 关闭），不在这里手写 -->
 
     <!-- 态一：列表（4 列卡片，整卡可点 = 取用） -->
     <div id="presetListView">
@@ -374,20 +383,53 @@
   </div>
 </div>
 
+<!-- ══ 工作流（plan 41）══
+     两态：列表（卡片 = 打开；复制 / 删除）→ 编辑（画布 + 底栏）。
+     模板存 `data/workflows/manifest.json` + 同目录默认素材（照预设）。
+     形状：node.type ∈ {text, material, generate}；边是唯一的先后真相。
+     ⚠️ 节点坐标存 `pos`（世界坐标，用户拖的布局）；运行时像素坐标走浮层例外。 -->
+<div class="mask" id="maskWorkflows" tabindex="-1" hidden>
+  <div class="dialog dialog-mid" id="workflowDialog" role="dialog" aria-modal="true" aria-labelledby="workflowsTitle">
+    <!-- 标题栏由 `ui/modalShell.js` 统一生成，与预设/素材库同一份实现 -->
+
+    <!-- 态一：列表 -->
+    <div id="workflowListView">
+      <div class="workflow-list" id="workflowList"></div>
+    </div>
+
+    <!-- 态二：按钮全在顶部；画布右下角只浮一个「运行」 -->
+    <div id="workflowFormView" hidden>
+      <div class="workflow-top">
+        <input class="workflow-name" id="workflowName" type="text" placeholder="工作流名称" aria-label="工作流名称" />
+        <span class="workflow-unsaved" id="workflowUnsaved" hidden>未保存</span>
+        <div class="workflow-zoom">
+          <button class="icon-btn" id="btnWorkflowZoomOut" type="button" title="缩小">−</button>
+          <span id="workflowZoomLabel" title="缩放（⌘/Ctrl + = / - / 0）">100%</span>
+          <button class="icon-btn" id="btnWorkflowZoomIn" type="button" title="放大">＋</button>
+          <button class="icon-btn" id="btnWorkflowZoomFit" type="button" title="适应内容">⤢</button>
+        </div>
+        <button class="btn btn-sm btn-quiet" id="btnWorkflowUndo" type="button" title="撤销（⌘/Ctrl+Z）">撤销</button>
+        <button class="btn btn-sm btn-quiet" id="btnWorkflowRedo" type="button" title="重做（⌘/Ctrl+Shift+Z）">重做</button>
+        <button class="btn btn-sm btn-quiet" id="btnWorkflowCancel">取消</button>
+        <button class="btn btn-sm btn-quiet" id="btnWorkflowSave" type="button" title="保存（⌘/Ctrl+S）">保存</button>
+      </div>
+      <div class="workflow-canvas-wrap">
+        <div class="workflow-canvas" id="workflowCanvas" aria-label="工作流画布"></div>
+        <button class="btn btn-primary wf-run-float" id="btnWorkflowRun" type="button">运行</button>
+      </div>
+      <input class="visually-hidden" id="workflowImagePicker" type="file" accept="image/*" multiple />
+    </div>
+  </div>
+</div>
+
 <!-- ══ 素材库 ══
      库 = `data/library/` **目录本身**（不建索引文件）：每次打开都重扫目录，
      所以文件管理器里加/删的图，下一次打开就出现/消失 —— 不弹"检测到新文件/已删除"。
      ⚠️ 网格尺寸**不存状态**（用户裁定：不要滑杆、不为显示偏好加 localStorage 键）：
         `repeat(auto-fill, minmax(160px,1fr))` 在 `style.css` 的 `.library-grid` 一处。 -->
 <div class="mask" id="maskLibrary" tabindex="-1" hidden>
-  <div class="dialog dialog-mid" role="dialog" aria-modal="true" aria-labelledby="libraryTitle">
-    <div class="dialog-head">
-      <h2 class="dialog-title" id="libraryTitle">素材库</h2>
-      <!-- 加图入口从底部移到标题栏（plan 26）：id 不变 ⇒ app.js 接线不动。
-           **面板不关**（人可能连加几张），与标题栏的关闭键是两个动作 -->
-      <button class="dialog-add" id="btnLibraryAdd" type="button" title="添加到素材库" aria-label="添加到素材库"><svg><use href="#i-plus"/></svg></button>
-      <button class="dialog-close" id="btnLibraryClose" type="button" title="关闭（Esc）" aria-label="关闭"><svg><use href="#i-close"/></svg></button>
-    </div>
+  <div class="dialog dialog-mid" id="libraryDialog" role="dialog" aria-modal="true" aria-labelledby="libraryTitle">
+    <!-- 标题栏由 `ui/modalShell.js` 统一生成，不手写 -->
     <div class="dialog-body">
       <div class="library-grid" id="libraryGrid"></div>
     </div>
@@ -491,9 +533,14 @@
 <!-- `tauri.js` 必须最先：`presets.js` / `library.js` 的命令代理都用它的 `invoke` -->
 <script src="tauri.js"></script>
 <script src="queueViewport.js"></script>
+<script src="paramSelect.js"></script>
+<script src="modalShell.js"></script>
 <script src="promptChips.js"></script>
 <script src="refStrip.js"></script>
 <script src="presets.js"></script>
+<script src="workflows.js"></script>
+<script src="workflowCanvas.js"></script>
+<script src="workflowEditor.js"></script>
 <script src="library.js"></script>
 <script src="imageIntake.js"></script>
 <script src="promptMention.js"></script>

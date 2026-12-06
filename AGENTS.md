@@ -48,7 +48,7 @@
 | `src-tauri/` | 只留入口与适配：`gui.rs`（GUI）、`http.rs`（本机 HTTP）、`main.rs`、`lib.rs`。CLI 已删除（2026-11-27） |
 | `ui/` | 无框架前端：`index.html` · `app.js` · `presets.js` · `library.js` · `tauri.js` · `refStrip.js` · `promptChips.js` · `promptMention.js` · `style.css` · `assistant-plugin/`（AI 对话插件：自包含、零本仓 import，靠 adapters 接宿主）· `tests/`（前端零依赖单测，`node --test`）。编译期嵌入二进制 |
 | `fixtures/` | 黄金用例（JSONL）：回放断言用，改行为要同步 |
-| `data/` | **唯一的运行数据根**（`docs/plan/19`）：`.env` · `prompts.jsonl` · `inbox/` · `presets/` · `library/`（素材库）· `output/` · `var/`（state / report / run.log / refs / cache / lock）· `chat-history.json`（AI 对话会话真相，整表原子写）· `chat-system-prompt.txt`（对话系统提示词，纯文本）。启动幂等迁移旧根目录布局（`service::workbench::migrate_layout`）；`git clean -xdf` 会删 `data/` ⇒ 动之前先备份 |
+| `data/` | **唯一的运行数据根**（`docs/plan/19`）：`.env` · `prompts.jsonl` · `inbox/` · `presets/` · `workflows/`（工作流模板：`manifest.json` 整表原子写 + 同目录默认素材，照 `presets/`）· `library/`（素材库）· `output/` · `var/`（state / report / run.log / refs / cache / lock）· `chat-history.json`（AI 对话会话真相，整表原子写）· `chat-system-prompt.txt`（对话系统提示词，纯文本）。启动幂等迁移旧根目录布局（`service::workbench::migrate_layout`）；`git clean -xdf` 会删 `data/` ⇒ 动之前先备份 |
 | `prompt-library/` | 提示词库与配图（数据，不是代码）；代码 0 引用，留在仓库根 |
 | `scripts/` | 账本与判据：`adr.mjs` · `debt.mjs` · `arch-index.mjs` · `probe.mjs`；事实：`scan.mjs`（复杂度 × 覆盖率 + 结构重复，零依赖，扫 Rust 与 `ui/`）· `typegen.ts`（`prompts.jsonl` 字段对账）；发布：`deploy.ts`（产物落位，不构建）；打包：`make-app.sh` · `make-exe.ps1` · `build-win.bat`。全部 `node scripts/<名字>` 直接跑 —— Node 24 原生跑 `.ts`，不吃 `tsx`/`ts-node` |
 | `docs/adr/` | 判据真源；`README.md` 是 `adr.mjs index --write` 生成的索引 |

@@ -1,5 +1,7 @@
 /**
- * 提示词富文本的**芯片格式契约 + DOM 工具**（无框架、无构建，挂 `window.PromptChips`）。
+ * 提示词富文本的**芯片格式契约 + DOM 工具**（无框架、无构建）。
+ * 浏览器侧挂 `window.PromptChips`；Node 侧走 `module.exports`（与 `workflows.js` 同一 UMD 写法，
+ * 因为 `workflows.js` 的改名/删节点要调纯函数 `renameChipLabel` / `removeChipText`）。
  *
  * ── 从哪来 ──────────────────────────────────────────────────────────
  * 形态照搬 maomao 生图节点那一套（`src/components/canvas/shell/promptChipFormat.ts`
@@ -11,14 +13,23 @@
  * 而 DOM 快照不行。且它和"人写的话"共处一个字符串 ⇒ 粘贴、复制、发出去都是一条线。
  *
  * ── 只搬哪几件 ──────────────────────────────────────────────────────
- * 搬：格式契约（读/写同一个正则）· 序列化 / 反序列化 · 生成前解析。
+ * 搬：格式契约（读/写同一个正则）· 序列化 / 反序列化 · 生成前解析 ·
+ *     芯片插入 / 删除 / 按 id 清理（编辑区与工作流 prompt 共用这一份）。
  * 不搬：创作库预设芯片、上游文本芯片 —— 本工具的素材池**只有垫图**（参考图）。
  *
  * ⚠️ 正则必须是**工厂**（`promptChipRe()`）而不是模块级常量：`/g` 正则带 `lastIndex`
  *    可变状态，共享一个实例时任何一次 `exec` 中途返回都会让下次**从错位置开始**（静默丢匹配）。
  */
-(function () {
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.PromptChips = api;
+}(typeof self !== 'undefined' ? self : globalThis, function () {
   'use strict';
+
+  // 不用 `ELEMENT_NODE`：Node 侧单测没有浏览器全局，纯字符串函数要能直接 require。
+  const ELEMENT_NODE = 1;
+  const TEXT_NODE = 3;
 
   /**
    * 芯片序列化正则（读侧唯一入口，禁止在别处手写）。
@@ -39,11 +50,11 @@
   const ZWSP = '\u200B';
 
   function isChipEl(node) {
-    return !!node && node.nodeType === Node.ELEMENT_NODE && node.hasAttribute('data-ref-id');
+    return !!node && node.nodeType === ELEMENT_NODE && node.hasAttribute('data-ref-id');
   }
 
   function isBrEl(node) {
-    return !!node && node.nodeType === Node.ELEMENT_NODE && node.tagName === 'BR';
+    return !!node && node.nodeType === ELEMENT_NODE && node.tagName === 'BR';
   }
 
   /** 确保芯片前有光标落点（零宽空格）。 */
@@ -51,7 +62,7 @@
     const previous = chip.previousSibling;
     if (!previous || isBrEl(previous) || isChipEl(previous)) {
       chip.parentNode.insertBefore(document.createTextNode(ZWSP), chip);
-    } else if (previous.nodeType === Node.TEXT_NODE && !previous.textContent) {
+    } else if (previous.nodeType === TEXT_NODE && !previous.textContent) {
       previous.textContent = ZWSP;
     }
   }
@@ -66,20 +77,24 @@
   /**
    * 序列化：`contentEditable` 根 DOM → `@{id:label}` 字符串。
    * 文本节点原样 · `<br>` → `\n` · 芯片 → token · 剔除零宽空格 · 去掉尾部换行。
+   *
+   * `options.thumb === false` ⇒ **不写缩略图 URL**（工作流模板用：模板只存 id:label，
+   * 缩略图在渲染时由 metaMap 现给；编辑区的垫图仍照旧把 thumb 写进 token）。
    */
-  function serializeDOM(root) {
+  function serializeDOM(root, options) {
+    const withThumb = !(options && options.thumb === false);
     let result = '';
     const walk = (node) => {
-      if (node.nodeType === Node.TEXT_NODE) {
+      if (node.nodeType === TEXT_NODE) {
         result += node.textContent || '';
         return;
       }
-      if (node.nodeType !== Node.ELEMENT_NODE) return;
+      if (node.nodeType !== ELEMENT_NODE) return;
       if (node.hasAttribute('data-ref-id')) {
         result += buildChipText(
           node.getAttribute('data-ref-id') || '',
           node.getAttribute('data-ref-label') || '',
-          node.getAttribute('data-ref-thumb') || undefined,
+          withThumb ? (node.getAttribute('data-ref-thumb') || undefined) : undefined,
         );
         return;
       }
@@ -244,7 +259,104 @@
     return root;
   }
 
-  window.PromptChips = {
+  /**
+   * 把芯片插到**当前光标处**（光标不在 root 里就插到末尾）。
+   *
+   * 谁在用：编辑区 `@` 候选、工作流抽屉的上游引用条 —— 同一个函数，不各写一份。
+   * `thumbUrl` 由调用方给（模板不存 URL；渲染时现算）。
+   */
+  function insertChipAtCursor(root, chip) {
+    if (!root || !chip) return;
+    const selection = window.getSelection();
+    let range = selection && selection.rangeCount ? selection.getRangeAt(0) : null;
+    if (!range || !root.contains(range.startContainer)) {
+      range = document.createRange();
+      range.selectNodeContents(root);
+      range.collapse(false);
+      if (selection) {
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+    }
+    const el = buildChipEl(chip.id, chip.label, chip.thumbUrl);
+    range.insertNode(el);
+    ensureCaretSlotBeforeChip(el);
+    range.setStartAfter(el);
+    range.collapse(true);
+    if (selection) {
+      selection.removeAllRanges();
+      selection.addRange(range);
+    }
+    root.focus();
+  }
+
+  /** `Backspace`/`Delete` 贴着芯片 ⇒ 删**整个芯片**（返回是否删了）。 */
+  function deleteChipNearCursor() {
+    const selection = window.getSelection();
+    if (!selection || selection.rangeCount === 0) return false;
+    const range = selection.getRangeAt(0);
+    if (!range.collapsed) return false;
+    const node = range.startContainer;
+    const offset = range.startOffset;
+    if (node.nodeType === TEXT_NODE && offset === 0) {
+      const previous = node.previousSibling;
+      if (previous && isChipEl(previous)) {
+        previous.remove();
+        return true;
+      }
+    }
+    if (node.nodeType === ELEMENT_NODE && offset > 0 && isChipEl(node.childNodes[offset - 1])) {
+      node.childNodes[offset - 1].remove();
+      return true;
+    }
+    if (
+      node.nodeType === TEXT_NODE
+      && offset === (node.textContent || '').length
+      && isChipEl(node.nextSibling)
+    ) {
+      node.nextSibling.remove();
+      return true;
+    }
+    return false;
+  }
+
+  /** 垫图/上游被移除 ⇒ 富文本里引用它的芯片一并删掉；返回是否改过。 */
+  function removeChipsById(root, id) {
+    if (!root) return false;
+    let changed = false;
+    for (const chip of Array.from(root.querySelectorAll('[data-ref-id]'))) {
+      if (chip.getAttribute('data-ref-id') !== id) continue;
+      chip.remove();
+      changed = true;
+    }
+    if (changed) normalizeChipSlots(root);
+    return changed;
+  }
+
+  /**
+   * 纯文本层：把指定 id 的芯片 label 换成新 label（保留 thumb，id 不动）。
+   * 节点改名时由 `workflows.renameNode` 调用 —— 别处不许再手写 `@{}` 正则。
+   */
+  function renameChipLabel(text, id, label) {
+    const re = promptChipRe();
+    return String(text || '').replace(re, (match, chipId, _oldLabel, thumb) => {
+      if (chipId !== id) return match;
+      return thumb ? `@{${chipId}:${label}|${thumb}}` : `@{${chipId}:${label}}`;
+    });
+  }
+
+  /** 纯文本层：删掉指定 id 的芯片 token（节点被删时清悬空引用）。 */
+  function removeChipText(text, id) {
+    const re = promptChipRe();
+    return String(text || '').replace(re, (match, chipId) => (chipId === id ? '' : match));
+  }
+
+  /** 展示用：芯片 token → `@label`（卡片摘要用，不改存储里的原文）。 */
+  function plainText(text) {
+    return String(text || '').replace(promptChipRe(), (_match, _id, label) => `@${label}`);
+  }
+
+  return {
     isChipEl,
     ensureCaretSlotBeforeChip,
     normalizeChipSlots,
@@ -253,5 +365,11 @@
     buildChipEl,
     resolvePromptChips,
     inflatePromptChips,
+    insertChipAtCursor,
+    deleteChipNearCursor,
+    removeChipsById,
+    renameChipLabel,
+    removeChipText,
+    plainText,
   };
-})();
+}));

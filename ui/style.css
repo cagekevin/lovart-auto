@@ -670,6 +670,36 @@ button { cursor: pointer; color: inherit; }
   color: var(--ink-3);
 }
 
+/* 工作流批次组头（plan 42）：分隔「同一 run 的步骤」与其它任务。
+ * 查2：上边线 —— 分隔上一批卡片与本批次标题。 */
+.batch-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: var(--sp-2) 0 var(--sp-1);
+  padding: 0 var(--sp-1);
+  border-top: 1px solid var(--line-soft);
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+}
+
+.batch-title {
+  font-weight: 600;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.batch-meta { white-space: nowrap; }
+
+.batch-id {
+  margin-left: auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
 /* ══ 任务卡（查6：排队中 / 已完成共用同一套）════════════════════════
  *
  * ⚠️ 这是**图片工具**，所以每条任务的主角是**那张图**，不是那行字。
@@ -2246,4 +2276,392 @@ select:focus { border-color: var(--ink); }
   padding-left: var(--sp-4);
   font-size: var(--fs-xs);
   color: var(--bad);
+}
+
+/* ── 工作流（plan 41）────────────────────────────────────────────────── */
+
+/* 态一：列表 */
+#workflowListView { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.workflow-list {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--sp-4);
+  padding: var(--sp-5);
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  align-content: start;
+}
+.workflow-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-height: 120px;
+  padding: var(--sp-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg);
+  cursor: pointer;
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+.workflow-card:hover { border-color: var(--run); box-shadow: var(--shadow); }
+.workflow-empty { padding: 48px; color: var(--ink-3); text-align: center; }
+
+/* 态二：画布 + 底栏 */
+#workflowFormView {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.workflow-top {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-4);
+}
+.workflow-canvas-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  margin: 0 var(--sp-4) var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg-sunken);
+  overflow: hidden;
+}
+.workflow-canvas {
+  --wf-node-w: 264px;
+  --wf-node-w-wide: 312px;
+  position: absolute;
+  inset: 0;
+  outline: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+/* 画布上只有这些地方允许选中文字；其余（卡片、标题、空白）一律不选。 */
+.wf-prompt,
+.wf-text-input,
+.wf-node-title-input { user-select: text; -webkit-user-select: text; }
+.workflow-name {
+  flex: 0 0 240px;
+  height: 28px;
+  margin-right: auto;
+  padding: 0 var(--sp-2);
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: transparent;
+  font-size: var(--fs-sm);
+  color: var(--ink);
+}
+.workflow-name:hover { background: var(--bg-sub); border-color: var(--line); }
+.workflow-name:focus { outline: none; background: var(--bg); border-color: var(--run); box-shadow: 0 0 0 3px var(--run-bg); }
+.workflow-unsaved { color: var(--warn); font-size: var(--fs-xs); }
+.workflow-zoom { display: flex; align-items: center; gap: var(--sp-1); color: var(--ink-2); font-size: var(--fs-xs); }
+
+/* 画布 */
+.wf-viewport { position: absolute; inset: 0; overflow: hidden; cursor: grab; }
+.workflow-canvas.is-panning .wf-viewport { cursor: grabbing; }
+.wf-grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: radial-gradient(circle, var(--line-soft) 0.85px, transparent 0.95px);
+  background-size: 22px 22px;
+}
+.wf-world { position: absolute; left: 0; top: 0; width: 4000px; height: 3000px; transform-origin: 0 0; will-change: transform; }
+.wf-edges { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.wf-edge { fill: none; stroke: var(--ink-3); stroke-width: 1.75; transition: stroke .18s ease; }
+.wf-edge.is-hot { stroke: var(--ink-2); }
+.wf-edge.is-temp { stroke: var(--run); stroke-dasharray: 6 5; }
+.wf-edge-hit { fill: none; stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: pointer; }
+
+.wf-node { position: absolute; z-index: 5; width: var(--wf-node-w); user-select: none; }
+.wf-node[data-type="generate"] { width: var(--wf-node-w-wide); z-index: 6; }
+.wf-node.is-selected { z-index: 8; }
+.wf-node-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin-bottom: 6px;
+  padding: 2px 6px;
+  border-radius: var(--r-sm);
+  cursor: grab;
+}
+.wf-node-head:hover { background: var(--bg-hover); }
+.wf-node-label { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-xs); color: var(--ink-2); }
+.wf-node-label svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  color: var(--ink-3);
+}
+.wf-node-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wf-node-title-input {
+  width: 120px;
+  padding: 0 4px;
+  border: 1px solid var(--run);
+  border-radius: var(--r-sm);
+  outline: none;
+  background: var(--bg);
+  font: inherit;
+  font-size: var(--fs-xs);
+  color: var(--ink);
+}
+.wf-node.is-selected .wf-node-label { color: var(--ink); }
+.wf-node-tag {
+  padding: 1px 6px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-sm);
+  background: var(--bg-sub);
+  font-size: 10px;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.wf-node-shell {
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg);
+  box-shadow: var(--shadow);
+  transition: border-color .18s ease, box-shadow .18s ease;
+}
+.wf-node[data-type="generate"] .wf-node-shell { aspect-ratio: 16 / 9; }
+.wf-node[data-type="text"] .wf-node-shell { height: 176px; }
+.wf-node.is-selected .wf-node-shell { border-color: var(--run); box-shadow: 0 0 0 3px var(--run-bg), var(--shadow); }
+.wf-node-body { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; }
+.wf-node[data-type="material"] .wf-node-body { position: relative; inset: auto; }
+
+/* 文本节点 */
+.wf-text-input {
+  width: 100%;
+  height: 100%;
+  padding: 13px;
+  border: 0;
+  resize: none;
+  outline: none;
+  background: var(--bg-sub);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.72;
+  color: var(--ink);
+}
+.wf-text-meta { position: absolute; right: 13px; bottom: 8px; font-size: 10px; color: var(--ink-3); }
+
+/* 素材节点 */
+.wf-material {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 120px;
+  padding: 0;
+  border: 0;
+  background: var(--bg-sub);
+  overflow: hidden;
+  cursor: pointer;
+}
+.wf-material img { display: block; width: 100%; height: auto; }
+.wf-material.is-empty {
+  aspect-ratio: 16 / 9;
+  height: auto;
+  flex-direction: column;
+  gap: var(--sp-1);
+  border: 1px dashed var(--line);
+  border-radius: var(--r-md);
+  color: var(--ink-3);
+}
+.wf-material.is-empty svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.wf-material-name { max-width: 90%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; color: var(--ink-3); }
+
+/* 生成节点卡片摘要 */
+.wf-gen-preview {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  height: 100%;
+  padding: 13px;
+  overflow: hidden;
+  background: var(--bg-sub);
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--ink-2);
+}
+.wf-gen-preview.is-empty { color: var(--ink-3); }
+
+/* 端口 */
+.wf-port { position: absolute; top: 50%; width: 28px; height: 28px; margin-top: -14px; z-index: 12; cursor: crosshair; }
+.wf-port-in { left: -14px; }
+.wf-port-out { right: -14px; }
+.wf-port i {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  border: 2px solid var(--ink-3);
+  border-radius: 999px;
+  background: var(--bg);
+  transform: translate(-50%, -50%);
+  transition: border-color .15s ease, background .15s ease;
+}
+.wf-node:hover .wf-port i,
+.wf-node.is-selected .wf-port i { border-color: var(--run); }
+.wf-port:hover i { border-color: var(--run); background: var(--run); }
+.wf-world.is-wiring .wf-port-in i { border-color: var(--run); background: var(--run-bg); }
+.wf-port-in.is-accepted i { border-color: var(--ok); background: var(--ok); }
+.wf-port-in.is-rejected i { border-color: var(--bad); background: var(--bad); }
+
+/* hoverbar */
+.wf-hoverbar {
+  position: absolute;
+  top: -42px;
+  left: 50%;
+  display: flex;
+  gap: 2px;
+  padding: 3px 5px;
+  transform: translateX(-50%);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg);
+  box-shadow: var(--shadow);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .15s ease;
+}
+.wf-node:hover .wf-hoverbar,
+.wf-node.is-selected .wf-hoverbar { opacity: 1; pointer-events: auto; }
+.wf-hover-btn {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-2);
+}
+.wf-hover-btn:hover { background: var(--bg-hover); color: var(--ink); }
+.wf-hover-btn.is-danger:hover { color: var(--bad); }
+.wf-hover-btn svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* 生成节点抽屉 */
+.wf-drawer {
+  position: absolute;
+  top: calc(100% + 10px);
+  left: 50%;
+  z-index: 15;
+  width: 484px;
+  padding: 12px;
+  transform: translateX(-50%);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg);
+  box-shadow: var(--shadow-dialog);
+}
+
+/* 上游引用条 */
+.wf-refs { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-bottom: 9px; }
+.wf-refs-empty { font-size: 10px; color: var(--ink-3); }
+.wf-ref {
+  position: relative;
+  height: 40px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--bg-sub);
+  cursor: pointer;
+}
+.wf-ref.is-img { width: 40px; }
+.wf-ref img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.wf-ref.is-text { display: inline-flex; align-items: center; padding: 0 10px; font-size: 11px; color: var(--ink-2); }
+.wf-ref-label { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wf-ref-cut {
+  position: absolute;
+  right: 2px;
+  top: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--bad);
+  color: #fff;
+  font-size: 10px;
+  line-height: 14px;
+  text-align: center;
+  opacity: 0;
+  transition: opacity .14s ease;
+}
+.wf-ref:hover .wf-ref-cut { opacity: 1; }
+
+/* prompt：与编辑区同一套芯片，纯文字无框 */
+.wf-prompt {
+  min-height: 58px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+  cursor: text;
+}
+
+/* 参数行：透明无框触发，hover 才出底 */
+.wf-params {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid var(--line-soft);
+}
+.wf-param { position: relative; }
+.wf-param .select-btn {
+  width: 96px;
+  height: 24px;
+  padding: 0 8px;
+  border-color: transparent;
+  background: transparent;
+  font-size: 10px;
+  color: var(--ink-2);
+}
+.wf-param .select-btn:hover { border-color: var(--line); background: var(--bg-hover); color: var(--ink); }
+
+/* 框选 / 菜单锚点 */
+.wf-marquee { position: absolute; z-index: 30; border: 1px solid var(--run); background: var(--run-bg); pointer-events: none; }
+.menu-anchor { position: fixed; width: 0; height: 0; }
+.menu-sep { height: 1px; margin: var(--sp-1) 0; background: var(--line-soft); }
+.menu-param { min-width: 132px; }
+.wf-run-float {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: 20;
+  box-shadow: var(--shadow-dialog);
 }

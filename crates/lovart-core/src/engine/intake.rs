@@ -68,6 +68,14 @@ pub struct TaskInput {
     pub size: String,
     #[serde(default)]
     pub refs: Vec<String>,
+    /// 工作流运行标识（`docs/plan/41`）。**只由 GUI 工作流执行器传**；
+    /// 手工 / inbox / HTTP 不传（`http.rs::parse_tasks_body` 显式剥掉）。
+    /// 空 = 这条任务不属于任何工作流运行。
+    #[serde(default)]
+    pub run_id: Option<String>,
+    /// 工作流步骤标识（模板里的 `step_id`）。与 `run_id` 同生同灭。
+    #[serde(default)]
+    pub step_id: Option<String>,
 }
 
 /// 把前端任务批量转成 `PromptTask`。
@@ -125,6 +133,8 @@ pub fn tasks_from_inputs(
             line: line as u32,
             ref_inputs: if refs.is_empty() { None } else { Some(refs) },
             ref_files: None,
+            run_id: input.run_id.clone(),
+            step_id: input.step_id.clone(),
         });
     }
     Ok(tasks)
