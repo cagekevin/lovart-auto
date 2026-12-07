@@ -7,7 +7,8 @@
  * 进度与产物都不在本弹窗展示 —— 任务全部进任务中心（用户裁定）。
  *
  * ── 对外只有四个方法（ADR-0002：调用方要记的少）─────────────────────
- *   mount({ deps }) -> { open(workflow), close(), isDirty(), handleExternalSources(sources, point) }
+ *   mount({ deps }) -> { open, close, isDirty,
+ *                        handleExternalSources(sources, clientPoint, explicitTarget, baseWorld) }
  *
  * ── 依赖全部注入（不自己拿全局）──────────────────────────────────────
  *   deps.dom { el, clear, svgIcon } · imageSrc · defaults · paramOptions ·
@@ -109,10 +110,7 @@
 
     function renderAll() {
       if (!state) return;
-      canvas.render(state.definition, {
-        selection: state.selection,
-        urls: imageCache,
-      });
+      canvas.render(state.definition, { selection: state.selection });
       markDirty();
       syncHistoryButtons();
     }
@@ -565,15 +563,18 @@
         if (only && only.type === 'material') targetId = only.id;
       }
 
+      // 错误出口只此一处：`toInputs` 解码与 `importImages` 命令失败都在这里说话，
+      // 三个调用点（素材库下拉 / prompt 粘贴 / 文件选择器）不再各自 catch。
       let inputs;
+      let result;
       try {
         inputs = await toInputs(sources);
+        if (!inputs.length) return;
+        result = await Workflows.importImages(inputs);
       } catch (error) {
         deps.notice(`${deps.text.importFailed}${error}`);
         return;
       }
-      if (!inputs.length) return;
-      const result = await Workflows.importImages(inputs);
       if (!result.ok) {
         deps.notice(`${deps.text.importFailed}${result.detail}`);
         return;

@@ -2680,7 +2680,7 @@ select:focus { border-color: var(--ink); }
 .wf-marquee { position: absolute; z-index: 30; border: 1px solid var(--run); background: var(--run-bg); pointer-events: none; }
 .menu-anchor { position: fixed; width: 0; height: 0; }
 .menu-sep { height: 1px; margin: var(--sp-1) 0; background: var(--line-soft); }
-.menu-param { min-width: 132px; }
+.menu-param { min-width: 132px; overflow-y: auto; }
 /* 素材库图片下拉：图片多时限高滚动，不撑出屏幕。 */
 .wf-library-menu { max-height: 320px; overflow-y: auto; }
 .wf-run-float {

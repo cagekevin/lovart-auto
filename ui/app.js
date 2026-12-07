@@ -1326,14 +1326,25 @@ window.addEventListener('resize', () => {
 function placeMenu(menu, button, align = 'right') {
   const rect = button.getBoundingClientRect();
   const gap = 4;
-  const height = menu.offsetHeight;
   const below = window.innerHeight - rect.bottom;
-  const top =
-    below >= height + gap
-      ? rect.bottom + gap
-      : Math.max(gap, rect.top - height - gap);
+  // 参数下拉一律朝下（与原生 select 一致），按下方剩余空间限高滚动；
+  // 不让不同项数的下拉各自翻转成「一个朝上一个朝下」。其余菜单仍按空间自动翻。
+  const isParam = menu.classList.contains('menu-param');
+  if (isParam) {
+    menu.style.maxHeight = `${Math.max(72, below - gap - 8)}px`;
+  }
+  const height = menu.offsetHeight;
+  const top = isParam
+    ? rect.bottom + gap
+    : (below >= height + gap ? rect.bottom + gap : Math.max(gap, rect.top - height - gap));
   menu.style.top = `${top}px`;
-  if (align === 'left') {
+  if (isParam) {
+    // 参数下拉：水平居中于按钮（与「一律朝下」同一口径），靠边时夹回视口内。
+    const centered = rect.left + rect.width / 2 - menu.offsetWidth / 2;
+    const maxLeft = Math.max(gap, window.innerWidth - menu.offsetWidth - gap);
+    menu.style.left = `${Math.min(Math.max(gap, centered), maxLeft)}px`;
+    menu.style.right = 'auto';
+  } else if (align === 'left') {
     // 右边放不下就往左挪（模型下拉在工具条最左，菜单比按钮宽）
     const maxLeft = Math.max(gap, window.innerWidth - menu.offsetWidth - gap);
     menu.style.left = `${Math.min(Math.max(gap, rect.left), maxLeft)}px`;

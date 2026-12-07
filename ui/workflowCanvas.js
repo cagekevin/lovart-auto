@@ -41,7 +41,6 @@
 
     const view = { x: 0, y: 0, scale: 1 };
     let definition = { version: 1, nodes: [], edges: [] };
-    let urls = new Map();
     let selected = new Set();
     let collapsed = new Set();
     let nodeEls = new Map();
@@ -502,7 +501,6 @@
 
     function render(def, options) {
       definition = def;
-      urls = (options && options.urls) || new Map();
       const keep = new Set((def.nodes || []).map((node) => node.id));
       selected = new Set([...(options && options.selection ? options.selection : selected)].filter((id) => keep.has(id)));
       collapsed = new Set([...collapsed].filter((id) => keep.has(id)));
