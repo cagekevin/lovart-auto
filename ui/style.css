@@ -2322,9 +2322,6 @@ select:focus { border-color: var(--ink); }
   position: relative;
   flex: 1;
   min-height: 0;
-  margin: 0 var(--sp-4) var(--sp-3);
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
   background: var(--bg-sunken);
   overflow: hidden;
 }
@@ -2354,7 +2351,14 @@ select:focus { border-color: var(--ink); }
 }
 .workflow-name:hover { background: var(--bg-sub); border-color: var(--line); }
 .workflow-name:focus { outline: none; background: var(--bg); border-color: var(--run); box-shadow: 0 0 0 3px var(--run-bg); }
-.workflow-unsaved { color: var(--warn); font-size: var(--fs-xs); }
+/* 标题栏空间紧时名称输入框会收缩，「未保存」必须占住自己的宽度不换行。 */
+.workflow-unsaved {
+  flex: none;
+  white-space: nowrap;
+  padding: 0 var(--sp-1);
+  color: var(--warn);
+  font-size: var(--fs-xs);
+}
 .workflow-zoom { display: flex; align-items: center; gap: var(--sp-1); color: var(--ink-2); font-size: var(--fs-xs); }
 
 /* 画布 */
