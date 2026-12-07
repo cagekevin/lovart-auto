@@ -415,7 +415,10 @@
           <button class="icon-btn" id="btnWorkflowZoomIn" type="button" title="放大">＋</button>
           <button class="icon-btn" id="btnWorkflowZoomFit" type="button" title="适应内容">⤢</button>
         </div>
-        <button class="btn btn-primary wf-run-float" id="btnWorkflowRun" type="button">运行</button>
+        <div class="wf-run-float wf-run-tools">
+          <input class="copies-input" id="workflowRunCopies" type="number" min="1" step="1" value="1" title="整条流程跑几遍（每遍独立、各花一份额度）" aria-label="运行遍数" />
+          <button class="btn btn-primary" id="btnWorkflowRun" type="button">运行</button>
+        </div>
       </div>
       <input class="visually-hidden" id="workflowImagePicker" type="file" accept="image/*" multiple />
     </div>

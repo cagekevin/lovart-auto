@@ -12,7 +12,7 @@
  *
  * ── 依赖全部注入（不自己拿全局）──────────────────────────────────────
  *   deps.dom { el, clear, svgIcon } · imageSrc · defaults · paramOptions ·
- *   notice · openViewer · board · libraryImages · showMenuAt ·
+ *   notice · openViewer · board · runCopies · libraryImages · showMenuAt ·
  *   menuItem · text · reason · openMenu · closeMenu · wirePromptPaste · onSaved
  */
 (function (root, factory) {
@@ -694,17 +694,50 @@
         deps.notice(deps.text.shape[sorted.code] || deps.text.shape.fallback);
         return;
       }
+      const copies = deps.runCopies();
+      if (!copies) {
+        deps.notice(deps.text.badCopies);
+        return;
+      }
       const generateCount = def.nodes.filter((node) => node.type === 'generate').length;
-      deps.notice(deps.text.runStarted(generateCount));
+      deps.notice(deps.text.runStarted(generateCount, copies));
 
-      runSeq += 1;
-      const runId = `wf-${Date.now().toString(36)}-${runSeq}`;
-      // 不 await：允许再点「运行」发下一批（plan 38 §193「多次运行并存」）。
-      // 进度不在弹窗显示；这批任务在任务中心里按普通任务排队。
-      void executeRun(runId, def, sorted.order).catch((error) => {
-        console.error('[workflow] 执行器异常：', error);
-        deps.notice(`工作流执行器异常：${error}`);
-      });
+      // N 轮串行：上一轮整条链（含「生图1 的产物喂生图2」）走完，才发下一轮。
+      // 每轮一个独立 runId；外面不 await 这个 IIFE ⇒ 再点「运行」仍会另发一批。
+      void (async () => {
+        const rounds = [];
+        for (let i = 0; i < copies; i += 1) {
+          runSeq += 1;
+          const runId = `wf-${Date.now().toString(36)}-${runSeq}`;
+          try {
+            rounds.push(await executeRun(runId, def, sorted.order));
+          } catch (error) {
+            console.error('[workflow] 执行器异常：', error);
+            rounds.push({ successIds: [], failIds: [], skipIds: [], reasons: new Map(), needsConfirm: new Set() });
+          }
+        }
+        // 所有轮次结束后只发一条总汇总，不逐轮刷屏。
+        const total = (key) => rounds.reduce((sum, r) => sum + r[key].length, 0);
+        let message = deps.text.runSummary(
+          total('successIds'), total('failIds'), total('skipIds'), copies,
+        );
+        const failedDetails = rounds.flatMap((r) => r.failIds.slice(0, 3).map((id) => {
+          const node = Workflows.nodeById(def, id);
+          const reason = r.reasons.get(id);
+          return `${node && node.title ? node.title : id}${reason ? `（${reason}）` : ''}`;
+        })).slice(0, 3);
+        if (failedDetails.length) message += `；${deps.text.runFailedDetail}${failedDetails.join('、')}`;
+        const skipped = rounds.find((r) => r.skipIds.length);
+        if (skipped) {
+          const id = skipped.skipIds[0];
+          const node = Workflows.nodeById(def, id);
+          const reason = skipped.reasons.get(id);
+          message += `；${deps.text.runSkippedDetail}${node && node.title ? node.title : id}${reason ? `（${reason}）` : ''}`;
+        }
+        const needsConfirm = rounds.reduce((sum, r) => sum + r.needsConfirm.size, 0);
+        if (needsConfirm) message += `；${needsConfirm}${deps.text.needsConfirmNote}`;
+        deps.notice(message);
+      })();
     }
 
     async function executeRun(runId, def, order) {
@@ -844,33 +877,14 @@
         });
       }
 
-      // 失败与跳过**必须如实说一次**（plan 38 §S3.1 / D6）；不常驻、不是批次视图。
+      // 统计交回 runWorkflow 合并成一条总汇总（N 遍只说一次），这里不发通知。
       const successIds = generateIds.filter((id) => (products.get(id) || []).length > 0);
       const failIds = generateIds.filter((id) => failed.has(id));
       const skipIds = generateIds.filter((id) => !failed.has(id) && !successIds.includes(id));
       skipIds.forEach((id) => {
         if (!reasons.has(id)) reasons.set(id, deps.text.skippedUnstarted);
       });
-
-      let message = deps.text.runSummary(successIds.length, failIds.length, skipIds.length);
-      if (failIds.length) {
-        const details = failIds.slice(0, 3).map((id) => {
-          const node = Workflows.nodeById(def, id);
-          const reason = reasons.get(id);
-          return `${node && node.title ? node.title : id}${reason ? `（${reason}）` : ''}`;
-        });
-        message += `；${deps.text.runFailedDetail}${details.join('、')}`;
-      }
-      if (skipIds.length) {
-        const first = skipIds[0];
-        const node = Workflows.nodeById(def, first);
-        const reason = reasons.get(first);
-        message += `；${deps.text.runSkippedDetail}${node && node.title ? node.title : first}${reason ? `（${reason}）` : ''}`;
-      }
-      if (needsConfirm.size) {
-        message += `；${needsConfirm.size}${deps.text.needsConfirmNote}`;
-      }
-      deps.notice(message);
+      return { successIds, failIds, skipIds, reasons, needsConfirm };
     }
 
     // ── 保存 / 开关 ───────────────────────────────────────────────────

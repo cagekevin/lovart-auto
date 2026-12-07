@@ -2694,6 +2694,7 @@ select:focus { border-color: var(--ink); }
   z-index: 20;
   box-shadow: var(--shadow-dialog);
 }
+.wf-run-tools { display: flex; align-items: center; gap: var(--sp-2); }
 /* 缩放浮层：画布左下角，与右下角「运行」对称。 */
 .wf-zoom-float {
   position: absolute;

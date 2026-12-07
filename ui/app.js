@@ -4149,10 +4149,14 @@ const WORKFLOW_TEXT = {
     emptyName: '请填写工作流名称',
     fallback: '工作流定义不合法',
   },
-  runStarted: (count) => `工作流本次将发 ${count} 步、最多花 ${count} 次额度；已发出的不能取消，再点「运行」= 再发一批。`,
-  runSummary: (success, fail, skip) => (fail === 0 && skip === 0
-    ? `工作流结束：${success} 步全部成功`
-    : `工作流结束：成功 ${success} 步 · 失败 ${fail} 步 · 跳过 ${skip} 步`),
+  badCopies: `运行遍数要填 1–${MAX_COPIES} 的整数，这次没有发。`,
+  runStarted: (count, copies) => `工作流本次跑 ${copies} 轮（每轮 ${count} 步、上一轮出完才发下一轮）、最多花 ${count * copies} 次额度；已发出的不能取消。`,
+  runSummary: (success, fail, skip, copies) => {
+    const head = copies > 1 ? `工作流 ${copies} 轮结束：` : '工作流结束：';
+    return fail === 0 && skip === 0
+      ? `${head}${success} 步全部成功`
+      : `${head}成功 ${success} 步 · 失败 ${fail} 步 · 跳过 ${skip} 步`;
+  },
   runFailedDetail: '失败：',
   runSkippedDetail: '跳过：',
   publishFailed: '提交失败',
@@ -4176,6 +4180,7 @@ function workflowDeps() {
     imageSrc: toFileUrl,
     defaults: () => ({ model: draft.model, ratio: draft.ratio, size: draft.size }),
     paramOptions: () => ({ models, ratios: RATIOS, sizes: SIZES }),
+    runCopies: () => parseCopies($('workflowRunCopies').value),
     libraryImages: () => window.Library.list(),
     notice,
     openViewer: (path) => openViewer(path),
