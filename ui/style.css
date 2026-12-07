@@ -1172,13 +1172,13 @@ body.is-ref-pulling * { cursor: grabbing; user-select: none; }
 button.task-thumb { cursor: grab; }
 
 /* 查2：工具条上边线 —— 分隔「写什么」与「怎么生成」 */
-/* ⚠️ gap 是 `--sp-2`（8）而不是 16：这一行要放下「模型/比例/尺寸/预设 + 数量/发送」，
-   16 的间距 + 统一 148px 起跳的下拉会把最后一个控件顶到换行。
+/* ⚠️ gap 是 `--sp-1`（6）而不是 16：这一行要放下「模型/比例/尺寸/预设/工作流/素材库 +
+   数量/发送」，16 的间距 + 统一 148px 起跳的下拉会把最后一个控件顶到换行（实测断成两行）。
    `flex-wrap: wrap` 保留作兜底 —— 真挤不下时换行也比**裁掉**控件好。 */
 .composer-bar {
   display: flex;
   align-items: center;
-  gap: var(--sp-2);
+  gap: var(--sp-1);
   flex-wrap: wrap;
   padding: var(--sp-3) var(--sp-4);
   border-top: 1px solid var(--line);
@@ -2241,7 +2241,10 @@ select:focus { border-color: var(--ink); }
 
 /* 份数 / 数量输入框（**两处共用这一套**：导入弹窗的「份数」、工具条右端的「数量」）。
    窄输入框，紧挨它右边的动作按钮；原生上下箭头在 56px 里会盖住数字，去掉
-   （份数靠直接输入，1→4 比点三次快）。 */
+   （份数靠直接输入，1→4 比点三次快）。
+   ⚠️ 工具条那一个再收一半（`.bar-tail .copies-input`，28px）：这一行还要塞下
+      模型/比例/尺寸/预设/工作流/素材库/发送，56px 会把它顶到换行。
+      导入弹窗那个不受影响 —— 那一行没有横向竞争，份数最多两位，56px 够用。 */
 .copies-input {
   width: 56px;
   flex: 0 0 auto;
@@ -2259,6 +2262,14 @@ select:focus { border-color: var(--ink); }
 .copies-input:focus {
   border-color: var(--ink);
   background: var(--bg);
+}
+
+/* 工具条右端那一个：宽度收一半（56 → 28）。
+   ⚠️ padding 跟着收到 2px，否则 28px 减去 16px 内边距只剩 10px，两位数字会被裁。
+      份数上限是两位数（`MAX_COPIES` = 20），22px 的内容宽放得下。 */
+.bar-tail .copies-input {
+  width: 28px;
+  padding: 0 2px;
 }
 
 .copies-input:disabled {

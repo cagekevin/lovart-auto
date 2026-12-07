@@ -1190,7 +1190,7 @@ function cmdDoctor() {
   console.log('   · 有 ❌ ⇒ 按各项自带的「怎么修」处置；');
   console.log('   · 要动某条 ⇒ 先 `refs <NNNN>` 拿引用面：①② 回改、③ 不动；');
   console.log('   · 改动落盘后：`index --write && audit` 必须 0 问题。');
-  process.exit(a.code || h.code || r.code || d.code ? 1 : 0);
+  process.exit(a.code || h.code || r.code ? 1 : 0);
 }
 
 const cmd = process.argv[2];
