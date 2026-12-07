@@ -11,8 +11,8 @@
  *
  * ── 依赖全部注入（不自己拿全局）──────────────────────────────────────
  *   deps.dom { el, clear, svgIcon } · imageSrc · defaults · paramOptions ·
- *   notice · openViewer · askConfirm · board · text · reason · showMenuAt ·
- *   menuItem · openMenu · closeMenu · wirePromptPaste · onSaved · onCancel
+ *   notice · openViewer · board · libraryImages · showMenuAt ·
+ *   menuItem · text · reason · openMenu · closeMenu · wirePromptPaste · onSaved
  */
 (function (root, factory) {
   const api = factory();
@@ -184,16 +184,20 @@
     function renderMaterialBody(node, host) {
       const box = el('div', 'wf-material');
       box.tabIndex = 0;
-      box.setAttribute('role', 'button');
       if (!node.file) {
         box.classList.add('is-empty');
-        if (deps.dom.svgIcon) box.appendChild(deps.dom.svgIcon('i-img', ''));
-        box.title = '点击选择图片';
-        box.addEventListener('click', (event) => {
+        // 只有中间这个按钮点开选图；拖动卡片本身不会误触上传。
+        const pick = el('button', 'wf-material-pick');
+        pick.type = 'button';
+        pick.title = '点击选择图片';
+        if (deps.dom.svgIcon) pick.appendChild(deps.dom.svgIcon('i-img', ''));
+        pick.appendChild(el('span', '', '选择图片'));
+        pick.addEventListener('click', (event) => {
           event.stopPropagation();
           pickTarget = node.id;
           $('workflowImagePicker').click();
         });
+        box.appendChild(pick);
       } else {
         const cached = imageCache.get(node.file);
         if (cached && cached.url) {
@@ -480,9 +484,9 @@
           }));
         }
         menu.appendChild(el('div', 'menu-sep'));
-        menu.appendChild(deps.menuItem('从编辑区导入垫图', () => {
+        menu.appendChild(deps.menuItem('从素材库导入…', () => {
           deps.closeMenu();
-          importFromEditor(target.world);
+          importFromLibrary(target.world, clientPoint);
         }));
         menu.appendChild(deps.menuItem('自动整理画布', () => {
           deps.closeMenu();
@@ -617,23 +621,25 @@
       if (last) canvas.scrollIntoView(last);
     }
 
-    async function importFromEditor(worldPos) {
-      const refs = (deps.editorRefs ? deps.editorRefs() : []).slice();
-      if (!refs.length) {
-        deps.notice(deps.text.noEditorRefs);
+    /** 素材库图片下拉：复用项目唯一菜单实现，点一张就走画布的导入路径。 */
+    async function importFromLibrary(worldPos, clientPoint) {
+      const listed = await deps.libraryImages();
+      if (!listed.ok) {
+        deps.notice(deps.reason(listed, 'library'));
         return;
       }
-      const sources = [];
-      for (const ref of refs) {
-        const value = String(ref.url || '');
-        if (!value || /^(https?:)/.test(value)) continue;
-        sources.push({ kind: 'data', value });
-      }
-      if (!sources.length) {
-        deps.notice(deps.text.noEditorRefs);
+      if (!listed.images.length) {
+        deps.notice(deps.text.libraryEmpty);
         return;
       }
-      await handleExternalSources(sources, null, null, worldPos);
+      const menu = el('div', 'menu wf-library-menu');
+      for (const image of listed.images) {
+        menu.appendChild(deps.menuItem(image.name, () => {
+          deps.closeMenu();
+          void handleExternalSources([{ kind: 'path', value: image.path }], null, null, worldPos);
+        }));
+      }
+      deps.showMenuAt(menu, clientPoint.x, clientPoint.y);
     }
 
     // ── 运行 ──────────────────────────────────────────────────────────
@@ -688,11 +694,7 @@
         return;
       }
       const generateCount = def.nodes.filter((node) => node.type === 'generate').length;
-      const ok = await deps.askConfirm(
-        '运行工作流？',
-        `本次发 ${generateCount} 步、花 ${generateCount} 次额度；已发出的任务不能取消。再点一次「运行」= 再发一批。`,
-      );
-      if (!ok || !state) return;
+      deps.notice(deps.text.runStarted(generateCount));
 
       runSeq += 1;
       const runId = `wf-${Date.now().toString(36)}-${runSeq}`;
@@ -889,7 +891,7 @@
         ? await Workflows.update(state.id, name, state.definition)
         : await Workflows.create(name, state.definition);
       if (!result.ok) {
-        deps.notice(deps.reason(result));
+        deps.notice(deps.reason(result, 'workflows'));
         return;
       }
       if (!state.id) {
@@ -979,7 +981,6 @@
     $('btnWorkflowZoomFit').addEventListener('click', () => canvas.fitView());
     $('btnWorkflowUndo').addEventListener('click', undo);
     $('btnWorkflowRedo').addEventListener('click', redo);
-    $('btnWorkflowCancel').addEventListener('click', () => deps.onCancel());
     $('btnWorkflowSave').addEventListener('click', save);
     $('btnWorkflowRun').addEventListener('click', runWorkflow);
     $('workflowName').addEventListener('input', () => {

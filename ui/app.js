@@ -2412,6 +2412,7 @@ function mountModalShells() {
   window.ModalShell.mountHead({
     dialogId: 'workflowDialog', titleId: 'workflowsTitle', title: '工作流',
     addId: 'btnWorkflowNew', addTitle: '新建工作流', closeId: 'btnWorkflowClose', svgIcon,
+    extra: $('workflowHeadExtra'),
   });
 }
 
@@ -4137,6 +4138,7 @@ const WORKFLOW_TEXT = {
     emptyName: '请填写工作流名称',
     fallback: '工作流定义不合法',
   },
+  runStarted: (count) => `工作流本次将发 ${count} 步、最多花 ${count} 次额度；已发出的不能取消，再点「运行」= 再发一批。`,
   runSummary: (success, fail, skip) => (fail === 0 && skip === 0
     ? `工作流结束：${success} 步全部成功`
     : `工作流结束：成功 ${success} 步 · 失败 ${fail} 步 · 跳过 ${skip} 步`),
@@ -4151,7 +4153,7 @@ const WORKFLOW_TEXT = {
   skippedEmptyPrompt: '提示词为空',
   skippedUnstarted: '未执行',
   importFailed: '导入图片失败：',
-  noEditorRefs: '编辑区里没有可导入的垫图（http 图片不导入）',
+  libraryEmpty: '素材库还是空的：看大图时点「添加到素材库」',
 };
 
 let workflowEditorApi = null;
@@ -4163,20 +4165,18 @@ function workflowDeps() {
     imageSrc: toFileUrl,
     defaults: () => ({ model: draft.model, ratio: draft.ratio, size: draft.size }),
     paramOptions: () => ({ models, ratios: RATIOS, sizes: SIZES }),
-    editorRefs: () => draft.refs,
+    libraryImages: () => window.Library.list(),
     notice,
     openViewer: (path) => openViewer(path),
-    askConfirm,
     board: () => lastBoardData,
     text: WORKFLOW_TEXT,
-    reason: (result) => reasonMessage(result, 'workflows'),
+    reason: reasonMessage,
     showMenuAt,
     menuItem,
     openMenu: showMenu,
     closeMenu,
     wirePromptPaste,
     onSaved: () => renderWorkflowList(),
-    onCancel: () => backToWorkflowList(),
   };
 }
 
@@ -4186,6 +4186,7 @@ async function openWorkflows() {
   openMask('maskWorkflows');
   show($('workflowListView'), true);
   show($('workflowFormView'), false);
+  show($('workflowHeadExtra'), false);
   $('maskWorkflows').focus();
   await renderWorkflowList();
 }
@@ -4231,6 +4232,7 @@ function openWorkflowEditor(workflow) {
   closeMenu();
   show($('workflowListView'), false);
   show($('workflowFormView'), true);
+  show($('workflowHeadExtra'), true);
   workflowEditorApi.open(workflow);
 }
 
@@ -4255,18 +4257,6 @@ async function removeWorkflow(workflow) {
     notice(reasonMessage(result, 'workflows'));
     return;
   }
-  await renderWorkflowList();
-}
-
-/** 回列表态：唯一入口（编辑器的「取消」也走它）。 */
-async function backToWorkflowList() {
-  if (workflowEditorApi && workflowEditorApi.isDirty()) {
-    const ok = await askConfirm('放弃未保存的修改？', '关闭后这次的改动不会保存。');
-    if (!ok) return;
-  }
-  if (workflowEditorApi) workflowEditorApi.close();
-  show($('workflowFormView'), false);
-  show($('workflowListView'), true);
   await renderWorkflowList();
 }
 

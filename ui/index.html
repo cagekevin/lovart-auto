@@ -390,31 +390,31 @@
      ⚠️ 节点坐标存 `pos`（世界坐标，用户拖的布局）；运行时像素坐标走浮层例外。 -->
 <div class="mask" id="maskWorkflows" tabindex="-1" hidden>
   <div class="dialog dialog-mid" id="workflowDialog" role="dialog" aria-modal="true" aria-labelledby="workflowsTitle">
-    <!-- 标题栏由 `ui/modalShell.js` 统一生成，与预设/素材库同一份实现 -->
+    <!-- 标题栏由 `ui/modalShell.js` 统一生成，与预设/素材库同一份实现。
+         名称 / 保存 / 撤销重做由下面的插槽搬上标题栏（编辑态才显示）。 -->
+    <div id="workflowHeadExtra" class="workflow-head-extra" hidden>
+      <input class="workflow-name" id="workflowName" type="text" placeholder="工作流名称" aria-label="工作流名称" />
+      <span class="workflow-unsaved" id="workflowUnsaved" hidden>未保存</span>
+      <button class="btn btn-sm btn-quiet" id="btnWorkflowUndo" type="button" title="撤销（⌘/Ctrl+Z）">撤销</button>
+      <button class="btn btn-sm btn-quiet" id="btnWorkflowRedo" type="button" title="重做（⌘/Ctrl+Shift+Z）">重做</button>
+      <button class="btn btn-sm btn-quiet" id="btnWorkflowSave" type="button" title="保存（⌘/Ctrl+S）">保存</button>
+    </div>
 
     <!-- 态一：列表 -->
     <div id="workflowListView">
       <div class="workflow-list" id="workflowList"></div>
     </div>
 
-    <!-- 态二：按钮全在顶部；画布右下角只浮一个「运行」 -->
+    <!-- 态二：画布左下角缩放、右下角「运行」 -->
     <div id="workflowFormView" hidden>
-      <div class="workflow-top">
-        <input class="workflow-name" id="workflowName" type="text" placeholder="工作流名称" aria-label="工作流名称" />
-        <span class="workflow-unsaved" id="workflowUnsaved" hidden>未保存</span>
-        <div class="workflow-zoom">
+      <div class="workflow-canvas-wrap">
+        <div class="workflow-canvas" id="workflowCanvas" aria-label="工作流画布"></div>
+        <div class="workflow-zoom wf-zoom-float">
           <button class="icon-btn" id="btnWorkflowZoomOut" type="button" title="缩小">−</button>
           <span id="workflowZoomLabel" title="缩放（⌘/Ctrl + = / - / 0）">100%</span>
           <button class="icon-btn" id="btnWorkflowZoomIn" type="button" title="放大">＋</button>
           <button class="icon-btn" id="btnWorkflowZoomFit" type="button" title="适应内容">⤢</button>
         </div>
-        <button class="btn btn-sm btn-quiet" id="btnWorkflowUndo" type="button" title="撤销（⌘/Ctrl+Z）">撤销</button>
-        <button class="btn btn-sm btn-quiet" id="btnWorkflowRedo" type="button" title="重做（⌘/Ctrl+Shift+Z）">重做</button>
-        <button class="btn btn-sm btn-quiet" id="btnWorkflowCancel">取消</button>
-        <button class="btn btn-sm btn-quiet" id="btnWorkflowSave" type="button" title="保存（⌘/Ctrl+S）">保存</button>
-      </div>
-      <div class="workflow-canvas-wrap">
-        <div class="workflow-canvas" id="workflowCanvas" aria-label="工作流画布"></div>
         <button class="btn btn-primary wf-run-float" id="btnWorkflowRun" type="button">运行</button>
       </div>
       <input class="visually-hidden" id="workflowImagePicker" type="file" accept="image/*" multiple />

@@ -23,6 +23,8 @@
   const MAX_SCALE = 2;
   const GRID = 22;
   const DRAG_SLOP = 4;
+  // 生成节点的基准形状：宽由 CSS 令牌给，高 = 宽 / 基准比例 ⇒ 面积固定。
+  const GEN_BASE_RATIO = 16 / 9;
 
   function mount(host, deps) {
     const { el, clear } = deps.dom;
@@ -51,16 +53,40 @@
     let suppressClick = false;
     let widthCache = null;
 
-    function nodeWidth(type) {
-      if (!widthCache) {
-        const styles = getComputedStyle(host);
-        // 宽度只在 CSS 令牌里定义（`--wf-node-w` / `--wf-node-w-wide`），JS 不写第二份数字。
-        widthCache = {
-          base: parseFloat(styles.getPropertyValue('--wf-node-w')),
-          wide: parseFloat(styles.getPropertyValue('--wf-node-w-wide')),
-        };
-      }
-      return type === 'generate' ? widthCache.wide : widthCache.base;
+    function ensureWidthCache() {
+      if (widthCache) return;
+      const styles = getComputedStyle(host);
+      // 宽度只在 CSS 令牌里定义（`--wf-node-w` / `--wf-node-w-wide`），JS 不写第二份数字。
+      widthCache = {
+        base: parseFloat(styles.getPropertyValue('--wf-node-w')),
+        wide: parseFloat(styles.getPropertyValue('--wf-node-w-wide')),
+      };
+    }
+
+    function nodeWidth(node) {
+      ensureWidthCache();
+      if (node.type !== 'generate') return widthCache.base;
+      return genBox(node).width;
+    }
+
+    /** 生成节点：面积固定（基准 wide × wide/ratio），只按 node.ratio 改变宽高。 */
+    function genBox(node) {
+      ensureWidthCache();
+      const wide = widthCache.wide;
+      const area = wide * wide / GEN_BASE_RATIO;
+      const match = /^(\d+)\s*:\s*(\d+)$/.exec(node.ratio || '');
+      const ratio = match && Number(match[2]) > 0
+        ? Number(match[1]) / Number(match[2])
+        : GEN_BASE_RATIO;
+      const width = Math.round(Math.sqrt(area * ratio));
+      return { width, height: Math.round(area / width) };
+    }
+
+    function nodeHeight(node) {
+      if (node.type === 'generate') return genBox(node).height;
+      // 素材高度按图片实际比例，没有固定值：读已渲染节点的真实高度（fitView 在 render 之后调用）。
+      const el = nodeEls.get(node.id);
+      return el ? el.offsetHeight : 176;
     }
 
     function applyTransform() {
@@ -198,6 +224,9 @@
       nodeEl.appendChild(shell);
 
       if (node.type === 'generate') {
+        const box = genBox(node);
+        nodeEl.style.width = `${box.width}px`;
+        shell.style.aspectRatio = `${box.width} / ${box.height}`;
         const inPort = el('span', 'wf-port wf-port-in');
         inPort.dataset.side = 'in';
         inPort.dataset.node = node.id;
@@ -338,9 +367,18 @@
       }
     });
 
+    // 拖动 / 平移 / 框选之后浏览器仍会补一次 click。在 host 捕获阶段吞掉它，
+    // 否则会落到素材卡的「选图」按钮上（拖节点 = 弹上传窗口）。
+    host.addEventListener('click', (event) => {
+      if (!suppressClick) return;
+      suppressClick = false;
+      event.stopPropagation();
+    }, true);
+
     window.addEventListener('pointerup', (event) => {
       if (drag) {
         if (drag.started) {
+          suppressClick = true;
           const positions = [];
           for (const [id, origin] of drag.origin) {
             const nodeEl = nodeEls.get(id);
@@ -416,10 +454,6 @@
     });
 
     viewport.addEventListener('click', (event) => {
-      if (suppressClick) {
-        suppressClick = false;
-        return;
-      }
       if (event.target === viewport || event.target === grid || event.target === world) {
         applySelection([]);
         if (deps.onBackgroundClick) deps.onBackgroundClick();
@@ -452,7 +486,11 @@
     }, { passive: false });
 
     host.tabIndex = 0;
-    host.addEventListener('pointerdown', () => host.focus());
+    // 上一次手势若在 host 外松开（没有 click 来消费），下一次按下时清掉标志。
+    host.addEventListener('pointerdown', () => {
+      suppressClick = false;
+      host.focus();
+    }, true);
     host.addEventListener('keydown', (event) => {
       if (event.code === 'Space' && !event.target.closest('input, textarea, [contenteditable="true"]')) {
         spaceDown = true;
@@ -531,11 +569,10 @@
       let maxX = -Infinity;
       let maxY = -Infinity;
       for (const node of nodes) {
-        const w = nodeWidth(node.type);
         minX = Math.min(minX, node.pos.x);
         minY = Math.min(minY, node.pos.y);
-        maxX = Math.max(maxX, node.pos.x + w);
-        maxY = Math.max(maxY, node.pos.y + 220);
+        maxX = Math.max(maxX, node.pos.x + nodeWidth(node));
+        maxY = Math.max(maxY, node.pos.y + nodeHeight(node) + 60);
       }
       const pad = 40;
       const rect = host.getBoundingClientRect();

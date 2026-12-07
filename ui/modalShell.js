@@ -12,6 +12,7 @@
  *     addId: 'btnPresetNew', addTitle: '新建预设',
  *     closeId: 'btnPresetClose',
  *     svgIcon,                       // 注入 app.js 的 SVG 助手，不复制
+ *     extra,                         // 可选：插在标题与加号之间的节点（工作流把控件搬上标题栏）
  *   })
  *
  * 只负责外壳；弹窗内容（列表 / 表单 / 底栏）仍由各自 HTML 提供。
@@ -42,6 +43,10 @@
     title.id = options.titleId;
     title.textContent = options.title || '';
     head.appendChild(title);
+
+    // 可选插槽：工作流把名称 / 保存 / 撤销重做搬上标题栏。由调用方给节点，
+    // 这里只负责插入位置（标题之后、加号之前），不认识任何业务控件。
+    if (options.extra) head.appendChild(options.extra);
 
     if (options.addId) {
       const add = document.createElement('button');

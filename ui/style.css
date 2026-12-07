@@ -2310,12 +2310,14 @@ select:focus { border-color: var(--ink); }
   flex: 1;
   min-height: 0;
 }
-.workflow-top {
+/* 编辑态控件插槽：由 modalShell 搬进 .dialog-head，夹在标题与加号之间。 */
+.workflow-head-extra {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
-  padding: var(--sp-2) var(--sp-4);
+  min-width: 0;
 }
+.workflow-head-extra[hidden] { display: none; }
 .workflow-canvas-wrap {
   position: relative;
   flex: 1;
@@ -2340,9 +2342,9 @@ select:focus { border-color: var(--ink); }
 .wf-text-input,
 .wf-node-title-input { user-select: text; -webkit-user-select: text; }
 .workflow-name {
-  flex: 0 0 240px;
+  flex: 0 1 240px;
+  min-width: 96px;
   height: 28px;
-  margin-right: auto;
   padding: 0 var(--sp-2);
   border: 1px solid transparent;
   border-radius: var(--r-sm);
@@ -2365,7 +2367,17 @@ select:focus { border-color: var(--ink); }
   background-image: radial-gradient(circle, var(--line-soft) 0.85px, transparent 0.95px);
   background-size: 22px 22px;
 }
-.wf-world { position: absolute; left: 0; top: 0; width: 4000px; height: 3000px; transform-origin: 0 0; will-change: transform; }
+/* 不用 will-change：它会把整层先栅格化再缩放，缩放后文字边缘发虚。 */
+.wf-world {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 4000px;
+  height: 3000px;
+  transform-origin: 0 0;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
 .wf-edges { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .wf-edge { fill: none; stroke: var(--ink-3); stroke-width: 1.75; transition: stroke .18s ease; }
 .wf-edge.is-hot { stroke: var(--ink-2); }
@@ -2428,7 +2440,7 @@ select:focus { border-color: var(--ink); }
   box-shadow: var(--shadow);
   transition: border-color .18s ease, box-shadow .18s ease;
 }
-.wf-node[data-type="generate"] .wf-node-shell { aspect-ratio: 16 / 9; }
+/* 生成节点的宽高由 workflowCanvas 按 node.ratio 算（面积固定），这里不写死比例。 */
 .wf-node[data-type="text"] .wf-node-shell { height: 176px; }
 .wf-node.is-selected .wf-node-shell { border-color: var(--run); box-shadow: 0 0 0 3px var(--run-bg), var(--shadow); }
 .wf-node-body { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; }
@@ -2467,13 +2479,28 @@ select:focus { border-color: var(--ink); }
 .wf-material.is-empty {
   aspect-ratio: 16 / 9;
   height: auto;
-  flex-direction: column;
-  gap: var(--sp-1);
   border: 1px dashed var(--line);
   border-radius: var(--r-md);
   color: var(--ink-3);
 }
-.wf-material.is-empty svg {
+.wf-material-pick {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-1);
+  min-width: 104px;
+  min-height: 72px;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-sm);
+  background: var(--bg);
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+.wf-material-pick:hover { border-color: var(--run); color: var(--ink-2); }
+.wf-material-pick svg {
   width: 22px;
   height: 22px;
   fill: none;
@@ -2654,10 +2681,24 @@ select:focus { border-color: var(--ink); }
 .menu-anchor { position: fixed; width: 0; height: 0; }
 .menu-sep { height: 1px; margin: var(--sp-1) 0; background: var(--line-soft); }
 .menu-param { min-width: 132px; }
+/* 素材库图片下拉：图片多时限高滚动，不撑出屏幕。 */
+.wf-library-menu { max-height: 320px; overflow-y: auto; }
 .wf-run-float {
   position: absolute;
   right: 16px;
   bottom: 16px;
   z-index: 20;
+  box-shadow: var(--shadow-dialog);
+}
+/* 缩放浮层：画布左下角，与右下角「运行」对称。 */
+.wf-zoom-float {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  z-index: 20;
+  padding: 2px var(--sp-1);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg);
   box-shadow: var(--shadow-dialog);
 }
