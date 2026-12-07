@@ -806,26 +806,15 @@ function renderBoard(data) {
 const canDo = (task, name) => (task.actions || []).includes(name);
 
 /**
- * 工作流批次组头（plan 42）。
+ * 把同一 `runId` 的任务排在一起；没有 `runId` 的任务各自平铺。
  *
- * 只读 `runId`（Rust 已原样投影）；不判状态、不复制卡片。
- */
-function batchHead(runId, count) {
-  const head = el('div', 'batch-head');
-  head.appendChild(el('span', 'batch-title', '工作流批次'));
-  head.appendChild(el('span', 'batch-meta', `${count} 步`));
-  head.appendChild(el('span', 'batch-id', runId));
-  return head;
-}
-
-/**
- * 把同一 `runId` 的任务收成一组；没有 `runId` 的任务各自平铺。
+ * 批次身份由卡片上的徽章显示（`taskCard`），这里只管相邻，不产生组头 DOM。
  *
  * 组的落点 = 该 `runId` 第一次出现的位置，因此不重排没有关系的任务。
  * 一个 run 的步骤若横跨不同状态段，会在各自段里分别成组（不搬卡片）。
  *
- * ⚠️ 普通任务直接放进结果数组（不包对象）：任务中心 2000 条是常态，
- *    每 3 秒多造 2000 个对象会白白增加 GC 压力（plan 35）。
+ * 返回**平铺**的任务数组（同 run 相邻）：任务中心 2000 条是常态，
+ * 不再包一层 group 对象，省掉每轮多造的对象（plan 35）。
  */
 function clusterByRun(tasks) {
   const items = [];
@@ -837,13 +826,13 @@ function clusterByRun(tasks) {
     }
     let group = groups.get(task.runId);
     if (!group) {
-      group = { runId: task.runId, tasks: [] };
+      group = [];
       groups.set(task.runId, group);
       items.push(group);
     }
-    group.tasks.push(task);
+    group.push(task);
   }
-  return items;
+  return items.flat();
 }
 
 /**
@@ -887,18 +876,7 @@ function reconcileCards(list, tasks, cache) {
     }
   };
 
-  if (tasks.some((task) => task.runId)) {
-    for (const item of clusterByRun(tasks)) {
-      if (item.tasks) {
-        frag.appendChild(batchHead(item.runId, item.tasks.length));
-        item.tasks.forEach(appendCard);
-      } else {
-        appendCard(item);
-      }
-    }
-  } else {
-    tasks.forEach(appendCard);
-  }
+  clusterByRun(tasks).forEach(appendCard);
   // 先清空再落位：此时旧节点都已被搬进 frag（或已被丢弃），list 里剩下的
   // 只有「这一轮不再出现的任务」的卡片。
   clear(list);
@@ -921,6 +899,7 @@ function cardSignature(task) {
     task.status,
     task.statusLabel || '',
     task.group,
+    task.runId || '',
     present,
     files.length,
     task.following ? 'f' : '-',
@@ -1139,6 +1118,12 @@ function taskCard(task) {
   const head = el('div', 'task-head');
   head.appendChild(el('span', `dot ${dotClass(task)}`));
   head.appendChild(el('span', 'task-status', task.statusLabel || task.status));
+  // 工作流批次徽章：跟着卡片走，跨段 / 折叠后仍认得出是哪一批。
+  if (task.runId) {
+    const badge = el('span', 'batch-badge', task.runId);
+    badge.title = '工作流批次';
+    head.appendChild(badge);
+  }
   head.appendChild(el('span', 'sep', '·'));
   head.appendChild(el('span', 'task-model', `${task.model} · ${task.aspectRatio} ${task.imageSize}`));
 
@@ -4152,7 +4137,6 @@ const WORKFLOW_TEXT = {
     emptyName: '请填写工作流名称',
     fallback: '工作流定义不合法',
   },
-  runTimeout: '等待超时',
   runSummary: (success, fail, skip) => (fail === 0 && skip === 0
     ? `工作流结束：${success} 步全部成功`
     : `工作流结束：成功 ${success} 步 · 失败 ${fail} 步 · 跳过 ${skip} 步`),
@@ -4160,7 +4144,7 @@ const WORKFLOW_TEXT = {
   runSkippedDetail: '跳过：',
   publishFailed: '提交失败',
   noArtifact: '已完成但没有产物',
-  needsConfirm: '等待人工确认超时',
+  needsConfirm: '等待人工确认',
   needsConfirmNote: ' 步在等人工确认：即使之后确认，本次也不会续下游，需要重新运行',
   skippedUpstream: '上游未成功',
   skippedMaterial: '素材缺失',

@@ -670,36 +670,6 @@ button { cursor: pointer; color: inherit; }
   color: var(--ink-3);
 }
 
-/* 工作流批次组头（plan 42）：分隔「同一 run 的步骤」与其它任务。
- * 查2：上边线 —— 分隔上一批卡片与本批次标题。 */
-.batch-head {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  margin: var(--sp-2) 0 var(--sp-1);
-  padding: 0 var(--sp-1);
-  border-top: 1px solid var(--line-soft);
-  font-size: var(--fs-xs);
-  color: var(--ink-3);
-}
-
-.batch-title {
-  font-weight: 600;
-  color: var(--ink-2);
-  white-space: nowrap;
-}
-
-.batch-meta { white-space: nowrap; }
-
-.batch-id {
-  margin-left: auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
 /* ══ 任务卡（查6：排队中 / 已完成共用同一套）════════════════════════
  *
  * ⚠️ 这是**图片工具**，所以每条任务的主角是**那张图**，不是那行字。
@@ -737,6 +707,21 @@ button { cursor: pointer; color: inherit; }
   font-size: var(--fs-xs);
   font-weight: 500;
   white-space: nowrap;
+}
+
+/* 工作流批次徽章：跟卡片走，跨段与「已完成」折叠后仍认得出是哪一批。 */
+.batch-badge {
+  flex: none;
+  max-width: 8em;
+  padding: 0 var(--sp-1);
+  border-radius: var(--r-pill);
+  background: var(--bg-sub);
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .task-model {

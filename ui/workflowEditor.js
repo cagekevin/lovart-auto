@@ -21,9 +21,6 @@
 }(typeof self !== 'undefined' ? self : globalThis, function () {
   'use strict';
 
-  const RUN_TIMEOUT = 180000;
-  const FAIL_STATUSES = ['failed', 'no_artifact', 'timeout', 'unresolved', 'download_failed'];
-
   /**
    * `publish` 成功时 `Tauri.invoke` 解析为 `null`，失败才是 `{ok:false,...}`。
    * 只把「对象且 ok === false」判失败，避免成功时读 `null.ok` 抛 TypeError。
@@ -645,15 +642,12 @@
     // （用户裁定：不要在工作流弹窗另造一套批次进度）。
 
     function waitStep(runId, stepId) {
-      const started = Date.now();
       return new Promise((resolve) => {
-        let lastStatus = '';
         const tick = () => {
           const board = deps.board();
           const tasks = (board && board.tasks) || [];
           const record = tasks.find((task) => task.runId === runId && task.stepId === stepId);
           if (record) {
-            lastStatus = record.status;
             if (record.status === 'done') {
               const files = (record.filesPresent || [])
                 .filter((item) => item.present)
@@ -661,14 +655,17 @@
               resolve({ ok: true, files });
               return;
             }
-            if (FAIL_STATUSES.includes(record.status)) {
-              resolve({ ok: false, status: record.status, reason: record.statusLabel || record.status });
+            // 终态判据只读后端下发的 group（group.rs 唯一真源）：
+            // finished = 本轮终态（no_artifact / failed），waiting = needs_confirm；
+            // 其余（active / queued，含 timeout / unresolved / download_failed）后端还在推进，继续等。
+            if (record.group === 'finished' || record.group === 'waiting') {
+              resolve({
+                ok: false,
+                status: record.status,
+                reason: record.statusLabel || record.status,
+              });
               return;
             }
-          }
-          if (Date.now() - started > RUN_TIMEOUT) {
-            resolve({ ok: false, status: lastStatus, reason: deps.text.runTimeout });
-            return;
           }
           setTimeout(tick, 1000);
         };
@@ -839,10 +836,7 @@
             needsConfirm.add(id);
             reasons.set(id, deps.text.needsConfirm);
           } else {
-            reasons.set(
-              id,
-              outcome.reason || (outcome.ok ? deps.text.noArtifact : deps.text.runTimeout),
-            );
+            reasons.set(id, outcome.reason || deps.text.noArtifact);
           }
         });
       }
